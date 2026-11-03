@@ -1,0 +1,17 @@
+# Local development archive & untidy dev artifacts
+.ignore/
+
+# Release artifacts (attached via GitHub Releases, not tracked in source tree)
+release/
+*.crx
+*.zip
+
+# Private signing keys — NEVER commit to public repositories
+*.pem
+*.key
+
+# Design & OS metadata files
+*.psd
+.DS_Store
+Thumbs.db
+desktop.ini

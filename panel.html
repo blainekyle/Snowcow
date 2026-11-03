@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snowcow</title>
+  <link rel="stylesheet" href="cropper.min.css">
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Non-ServiceNow Tab Protection Overlay -->
+    <div id="overlay-non-sn" class="non-sn-overlay hidden">
+      <div class="non-sn-card">
+        <div class="non-sn-icon">🔒</div>
+        <h3 class="non-sn-title">ServiceNow Not Detected</h3>
+        <p class="non-sn-msg">Please navigate to a valid ServiceNow incident, task, or request tab to use the Snowcow sidebar.</p>
+        <div class="non-sn-hint">
+          <span class="non-sn-pulse"></span>
+          <span>Snowcow will automatically reconnect when a ServiceNow tab is focused.</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Compact Bar: Target Field Selector + Ticket Badge + Utility Actions -->
+    <header class="top-control-bar">
+      <div class="top-row-left">
+        <div class="segmented-control" role="radiogroup">
+          <button type="button" class="segment-btn active work-notes" data-target="work_notes" role="radio" aria-checked="true">
+            <span class="dot"></span>
+            <span>Work Notes (Internal)</span>
+          </button>
+          <button type="button" class="segment-btn comments" data-target="comments" role="radio" aria-checked="false">
+            <span class="dot"></span>
+            <span>Additional Comments (Customer)</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="top-row-right">
+        <div id="ticket-badge" class="ticket-status searching" title="Checking active tab for ServiceNow incident">
+          <span class="status-dot"></span>
+          <span id="ticket-id-text">Detecting...</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-snippets" class="icon-btn" title="Templates & Snippets">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+            </svg>
+          </button>
+          <button id="btn-clear" class="icon-btn" title="Clear Editor">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+          <button id="btn-recover-post" class="icon-btn" title="Recover Last Post (Disabled: no recent post)" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="1 4 1 10 7 10"></polyline>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+            </svg>
+          </button>
+          <button id="btn-settings" class="icon-btn" title="Settings & Sync">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Field Actions Bar (Swap / Copy) -->
+    <section class="field-actions-bar">
+      <button type="button" id="btn-swap-fields" class="field-action-btn" title="Swap Work Notes and Comments contents on ticket">
+        <span class="btn-icon">⇄</span>
+        <span>Swap</span>
+      </button>
+      <button type="button" id="btn-copy-wn-to-cm" class="field-action-btn" title="Copy Work Notes into Comments">
+        <span class="btn-icon">📋</span>
+        <span>WN ➔ Comments</span>
+      </button>
+      <button type="button" id="btn-copy-cm-to-wn" class="field-action-btn" title="Copy Comments into Work Notes">
+        <span class="btn-icon">📋</span>
+        <span>Comments ➔ WN</span>
+      </button>
+    </section>
+
+    <!-- Rich Text Formatting Toolbar -->
+    <section class="editor-toolbar" role="toolbar" aria-label="Editor Formatting">
+      <div class="toolbar-group">
+        <button type="button" class="tool-btn" data-command="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+        <button type="button" class="tool-btn" data-command="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+        <button type="button" class="tool-btn" data-command="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+        <button type="button" class="tool-btn" data-command="strikeThrough" title="Strikethrough"><s>S</s></button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group">
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="h2" title="Heading 2">H2</button>
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="h3" title="Heading 3">H3</button>
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="h4" title="Heading 4">H4</button>
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="p" title="Paragraph">P</button>
+        <button type="button" class="tool-btn" data-command="insertHorizontalRule" title="Horizontal Line (&lt;hr&gt;)">&lt;hr&gt;</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group">
+        <button type="button" class="tool-btn" data-command="insertUnorderedList" title="Bullet List">• List</button>
+        <button type="button" class="tool-btn" data-command="insertOrderedList" title="Numbered List">1. List</button>
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="blockquote" title="Quote">“”</button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group">
+        <button type="button" class="tool-btn" data-command="createLink" title="Insert Link">🔗</button>
+        <button type="button" class="tool-btn" id="btn-insert-table" title="Insert Table">⊞</button>
+        <button type="button" class="tool-btn" id="btn-open-image-modal" title="Insert / Process Image (minP)">🖼️ Image</button>
+        <button type="button" class="tool-btn" id="btn-clean-styles" title="Clean Non-Standard Styles">🧹 Clean</button>
+      </div>
+    </section>
+
+    <!-- Main Rich Text Editor Container -->
+    <main class="editor-main">
+      <div id="editor" class="editor-content" contenteditable="true" spellcheck="true" data-placeholder="Type or paste your rich ticket notes here... Snowcow automatically syncs to the ticket field in real time."></div>
+    </main>
+
+    <!-- Footer Action Bar -->
+    <footer class="app-footer">
+      <div class="footer-stats">
+        <span id="stat-words">0 words</span>
+        <span class="stat-sep">•</span>
+        <span id="stat-chars">0 chars</span>
+      </div>
+      <div class="footer-status">
+        <button type="button" id="btn-expand-code" class="expand-code-btn" title="Toggle Expanded Code: output line-broken and sensibly spaced HTML to ServiceNow field (Session only)">
+          <span class="code-bracket">&lt;/&gt;</span>
+          <span>Expand Code</span>
+        </button>
+        <div class="live-sync-indicator" title="Live sync active: edits in Snowcow automatically update ServiceNow in real time">
+          <span class="live-dot"></span>
+          <span class="live-label">Live Synced</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Expand Code Warning Modal -->
+  <div id="modal-expand-warning" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-expand-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-warning-icon">⚠️</span>
+          <h3 id="modal-expand-title">Expand Code Mode</h3>
+        </div>
+        <button type="button" id="btn-modal-close" class="modal-close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="warning-text">
+          Enabling <strong>Expand Code</strong> will send formatted, line-broken HTML to ServiceNow instead of single-line minified code.
+        </p>
+        <div class="warning-callout">
+          <strong>Warning:</strong> In ServiceNow, raw line breaks inside <code>[code]</code> tags are automatically rendered as extra vertical whitespace (<code>&lt;br&gt;</code>) in customer-facing comments and email notifications.
+        </div>
+        <p class="advice-text">
+          This mode is session-only (resets when Snowcow closes) and is intended for inspection, training, and manual template refinement.
+        </p>
+        <label class="modal-checkbox-label">
+          <input type="checkbox" id="chk-dont-warn-expand">
+          <span>Don't warn me about this again</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-modal-cancel" class="modal-btn secondary">Cancel</button>
+        <button type="button" id="btn-modal-confirm" class="modal-btn primary">Enable Expand Code</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- minP Image Super-Modal & 10-Slot Gallery -->
+  <div id="modal-image-super" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-image-title">
+    <div class="modal-card modal-image-card">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-brand-icon">🖼️</span>
+          <h3 id="modal-image-title">minP Image Studio</h3>
+        </div>
+        <div class="modal-tabs">
+          <button type="button" class="modal-tab-btn active" id="tab-btn-compressor">⚡ Compressor</button>
+          <button type="button" class="modal-tab-btn" id="tab-btn-gallery">🗄️ Gallery <span id="gallery-count-badge">(0/10)</span></button>
+        </div>
+        <button type="button" id="btn-image-modal-close" class="modal-close-btn" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- TAB 1: Compressor View -->
+      <div id="view-compressor" class="modal-view-panel">
+        <!-- Live Editor Images Navigation Bar -->
+        <div id="editor-images-bar" class="editor-images-nav-bar hidden">
+          <div class="editor-nav-left">
+            <span class="editor-nav-label">🖼️ In Ticket Editor:</span>
+            <button type="button" id="btn-editor-prev-img" class="editor-nav-btn" title="Previous image in ticket">◀</button>
+            <span id="editor-nav-indicator" class="editor-nav-counter">Image 1 of 1</span>
+            <button type="button" id="btn-editor-next-img" class="editor-nav-btn" title="Next image in ticket">▶</button>
+          </div>
+          <button type="button" id="btn-new-image-mode" class="editor-nav-mode-btn" title="Switch to upload or paste a brand new image">+ Upload / Paste New</button>
+        </div>
+
+        <div class="compressor-content custom-scroll">
+          <!-- Source Section -->
+          <div class="image-source-section">
+            <div class="source-mode-toggle">
+              <label class="source-radio-label">
+                <input type="radio" name="image-source-mode" value="local" checked>
+                <span>Upload / Paste</span>
+              </label>
+              <label class="source-radio-label">
+                <input type="radio" name="image-source-mode" value="url">
+                <span>Online URL</span>
+              </label>
+            </div>
+
+            <!-- Local / Clipboard Dropzone -->
+            <div id="image-drop-zone" class="image-drop-zone">
+              <div class="drop-zone-icon">📥</div>
+              <div class="drop-zone-prompt">
+                <strong>Drop screenshot or image here</strong>
+                <span class="drop-zone-sub">or click Paste / Browse</span>
+              </div>
+              <div class="drop-zone-actions">
+                <button type="button" id="btn-image-paste" class="drop-action-btn primary" title="Paste image from clipboard (Ctrl+V)">📋 Paste Clipboard</button>
+                <label for="image-file-input" class="drop-action-btn secondary" title="Choose file from device">📁 Browse Device</label>
+                <input type="file" id="image-file-input" class="hidden-file-input" accept="image/*">
+              </div>
+            </div>
+
+            <!-- URL Input Row -->
+            <div id="image-url-zone" class="image-url-zone hidden">
+              <div class="url-input-wrap">
+                <input type="url" id="image-url-input" class="modal-text-input" placeholder="https://example.com/image.png">
+                <button type="button" id="btn-fetch-url" class="drop-action-btn primary" title="Fetch, compress to WebP, and stage">Fetch &amp; Convert</button>
+                <button type="button" id="btn-direct-url-insert" class="drop-action-btn secondary" title="Insert directly as an online URL without base64 conversion">Insert URL</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Controls & Preview Grid -->
+          <div class="compressor-controls-grid">
+            <!-- Left: Settings -->
+            <div class="compressor-settings">
+              <!-- Quality Slider & Presets -->
+              <div class="setting-group">
+                <div class="setting-label-row">
+                  <label for="slider-quality" class="setting-title">Quality</label>
+                  <span id="label-quality-val" class="setting-badge">70%</span>
+                </div>
+                <input type="range" id="slider-quality" min="5" max="100" step="1" value="70" class="modal-slider">
+                <div class="preset-pills">
+                  <button type="button" class="preset-btn" data-quality="15" title="Photo (15% quality, smallest payload)">Photo 15%</button>
+                  <button type="button" class="preset-btn" data-quality="45" title="Diagram (45% quality, balanced)">Diagram 45%</button>
+                  <button type="button" class="preset-btn active" data-quality="70" title="Screenshot (70% quality, crisp text)">Text 70%</button>
+                </div>
+              </div>
+
+              <!-- Width Slider -->
+              <div class="setting-group">
+                <div class="setting-label-row">
+                  <label for="slider-width" class="setting-title">Max Width</label>
+                  <span id="label-width-val" class="setting-badge">Auto</span>
+                </div>
+                <input type="range" id="slider-width" min="100" max="2500" step="10" value="1000" class="modal-slider">
+              </div>
+
+              <!-- Alt Text Input -->
+              <div class="setting-group">
+                <label for="input-image-alt" class="setting-title">Alt Description</label>
+                <input type="text" id="input-image-alt" class="modal-text-input" placeholder="e.g. Error popup on step 3">
+              </div>
+            </div>
+
+            <!-- Right: Canvas Preview & Crop Controls -->
+            <div class="compressor-preview-wrap">
+              <div class="preview-header-bar">
+                <span class="preview-header-title">Preview &amp; Crop</span>
+                <div id="crop-controls-wrap" class="crop-controls-wrap">
+                  <button type="button" id="btn-start-crop" class="crop-btn" disabled title="Crop image">✂️ Crop</button>
+                  <div id="crop-active-actions" class="crop-active-actions hidden">
+                    <button type="button" id="btn-apply-crop" class="crop-btn apply" title="Apply crop">✓ Apply</button>
+                    <button type="button" id="btn-cancel-crop" class="crop-btn cancel" title="Cancel crop">✕ Cancel</button>
+                  </div>
+                </div>
+              </div>
+              <div class="preview-frame" id="preview-frame">
+                <div id="preview-empty" class="preview-empty">
+                  <span>No image loaded</span>
+                  <small>Drop, paste, or browse an image</small>
+                </div>
+                <img id="preview-canvas-img" class="preview-canvas-img hidden" alt="Preview">
+              </div>
+              <div class="preview-stats-bar" id="preview-stats-bar">
+                <span id="stat-img-dims" class="stat-pill">0 × 0 px</span>
+                <span id="stat-img-size" class="stat-pill">0 KB</span>
+                <span id="stat-img-savings" class="stat-pill savings">0% Saved</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compressor Footer Actions -->
+        <div class="modal-footer image-modal-footer">
+          <!-- Slot Archive Bar -->
+          <div class="footer-slot-bar">
+            <div class="slot-select-wrap">
+              <span class="slot-bar-label">💾 Save to Slot:</span>
+              <select id="select-slot-target" class="slot-select-dropdown" disabled>
+                <option value="auto">First Available Slot</option>
+                <option value="1">Slot 1</option>
+                <option value="2">Slot 2</option>
+                <option value="3">Slot 3</option>
+                <option value="4">Slot 4</option>
+                <option value="5">Slot 5</option>
+                <option value="6">Slot 6</option>
+                <option value="7">Slot 7</option>
+                <option value="8">Slot 8</option>
+                <option value="9">Slot 9</option>
+                <option value="10">Slot 10</option>
+              </select>
+            </div>
+            <button type="button" id="btn-save-to-slot" class="modal-btn secondary slot-save-btn" disabled title="Save staged image into the 10-slot gallery">Save to Slot</button>
+          </div>
+          <!-- Primary Actions Bar -->
+          <div class="footer-actions-bar">
+            <button type="button" id="btn-image-delete-editor" class="modal-btn danger hidden" title="Remove this image from the ticket editor">🗑️ Delete</button>
+            <div class="footer-actions-right">
+              <button type="button" id="btn-image-cancel" class="modal-btn secondary">Cancel</button>
+              <button type="button" id="btn-image-insert" class="modal-btn primary" disabled>Insert Image</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Gallery View -->
+      <div id="view-gallery" class="modal-view-panel hidden">
+        <div class="gallery-toolbar">
+          <div class="gallery-toolbar-stats">
+            <span id="gallery-usage-summary">0 of 10 slots used</span>
+          </div>
+          <div class="gallery-toolbar-actions">
+            <button type="button" id="btn-gallery-save-staged" class="gallery-tool-btn" disabled title="Save image currently in compressor to first empty slot">📥 Save Staged Image</button>
+            <button type="button" id="btn-gallery-clear-all" class="gallery-tool-btn danger" title="Clear all stored images from gallery">🗑️ Clear All</button>
+          </div>
+        </div>
+
+        <div class="gallery-slots-container custom-scroll">
+          <div id="gallery-grid" class="gallery-grid">
+            <!-- 10 slots dynamically rendered by JavaScript -->
+          </div>
+        </div>
+
+        <div class="modal-footer image-modal-footer gallery-footer">
+          <div class="footer-left">
+            <span class="gallery-hint-text">💡 Stored images persist in your side panel and can be inserted with 1 click.</span>
+          </div>
+          <div class="footer-right">
+            <button type="button" id="btn-gallery-close" class="modal-btn secondary">Close</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Templates & Snippets Super-Modal -->
+  <div id="modal-templates" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="templates-modal-title">
+    <div class="modal-card modal-templates-card">
+      
+      <!-- Templates Header -->
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <span class="modal-brand-icon">📑</span>
+          <h3 id="templates-modal-title">Templates &amp; Snippets</h3>
+        </div>
+        <div class="templates-header-actions">
+          <button type="button" id="btn-save-note-as-template" class="templates-head-btn primary" title="Save current editor content as a new reusable template">📥 Save Current Note</button>
+          <button type="button" id="btn-create-blank-template" class="templates-head-btn" title="Create a new template from scratch">+ New</button>
+          <button type="button" id="btn-templates-modal-close" class="modal-close-btn" title="Close modal">&times;</button>
+        </div>
+      </div>
+
+      <!-- VIEW 1: Template List & Search -->
+      <div id="view-templates-list" class="templates-view-panel">
+        <div class="templates-search-bar">
+          <div class="search-input-wrap">
+            <span class="search-icon">🔍</span>
+            <input type="text" id="input-template-search" class="template-search-input" placeholder="Search templates by title or content...">
+            <button type="button" id="btn-clear-template-search" class="clear-search-btn hidden" title="Clear search">&times;</button>
+          </div>
+          <div class="template-category-pills">
+            <button type="button" class="template-cat-pill active" data-cat="all">All (<span id="cat-count-all">0</span>)</button>
+            <button type="button" class="template-cat-pill" data-cat="customer">Customer (<span id="cat-count-customer">0</span>)</button>
+            <button type="button" class="template-cat-pill" data-cat="internal">Internal (<span id="cat-count-internal">0</span>)</button>
+            <button type="button" class="template-cat-pill" data-cat="custom">Custom (<span id="cat-count-custom">0</span>)</button>
+          </div>
+        </div>
+
+        <div class="templates-scroll-list custom-scroll">
+          <div id="templates-card-container" class="templates-card-container">
+            <!-- Dynamically populated by JS -->
+          </div>
+          <div id="templates-empty-state" class="templates-empty-state hidden">
+            <span class="empty-icon">📭</span>
+            <span class="empty-title">No templates found</span>
+            <small class="empty-sub">Try a different search term or create a new template</small>
+          </div>
+        </div>
+
+        <div class="modal-footer templates-modal-footer">
+          <div class="footer-left">
+            <button type="button" id="btn-export-templates-json" class="modal-btn secondary" title="Export all templates to a JSON backup file">📤 Export JSON</button>
+            <button type="button" id="btn-import-templates-trigger" class="modal-btn secondary" title="Import templates from a JSON file">📥 Import JSON</button>
+            <input type="file" id="input-import-templates-file" accept=".json" class="hidden-file-input">
+          </div>
+          <div class="footer-right">
+            <button type="button" id="btn-templates-close-bottom" class="modal-btn secondary">Close</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW 2: Template Create / Edit Form -->
+      <div id="view-template-edit" class="templates-view-panel hidden">
+        <div class="template-form-body custom-scroll">
+          <div class="form-group">
+            <label for="input-template-title" class="form-label">Template Title</label>
+            <input type="text" id="input-template-title" class="modal-text-input" placeholder="e.g. Issue Resolution Summary">
+          </div>
+
+          <div class="form-group-row">
+            <div class="form-group flex-1">
+              <label for="select-template-category" class="form-label">Category</label>
+              <select id="select-template-category" class="slot-select-dropdown">
+                <option value="customer">Customer Visible</option>
+                <option value="internal">Internal (Work Notes)</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <div class="form-group flex-1">
+              <label for="input-template-custom-cat" class="form-label">Custom Tag (Optional)</label>
+              <input type="text" id="input-template-custom-cat" class="modal-text-input" placeholder="e.g. Network, Billing">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <div class="form-label-row">
+              <label for="editor-template-content" class="form-label">Template Content</label>
+              <div class="template-toolbar-toggle-wrap">
+                <span class="form-hint">Rich HTML</span>
+                <button type="button" id="btn-toggle-template-toolbar" class="template-toolbar-toggle-btn" title="Toggle formatting toolbar (Aa)">
+                  <span class="toggle-aa">Aa</span>
+                  <span id="toggle-eye-icon" class="toggle-eye-icon">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                      <line x1="1" y1="1" x2="23" y2="23"></line>
+                    </svg>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Collapsible Template Formatting Toolbar (Off by default) -->
+            <div id="template-formatting-toolbar" class="template-formatting-toolbar hidden">
+              <div class="template-toolbar-inner">
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="bold" title="Bold"><b>B</b></button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="italic" title="Italic"><i>I</i></button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="underline" title="Underline"><u>U</u></button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+                <div class="tmpl-tool-div"></div>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="h2" title="Heading 2">H2</button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="h3" title="Heading 3">H3</button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="p" title="Paragraph">P</button>
+                <div class="tmpl-tool-div"></div>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="insertUnorderedList" title="Bullet List">• List</button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="insertOrderedList" title="Numbered List">1. List</button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="createLink" title="Link">🔗</button>
+                <button type="button" class="tmpl-tool-btn" id="btn-tmpl-insert-table" title="Table">⊞</button>
+              </div>
+            </div>
+
+            <div id="editor-template-content" class="editor-content template-editor-box" contenteditable="true" spellcheck="true" data-placeholder="Enter template content or paste formatted text..."></div>
+          </div>
+        </div>
+
+        <div class="modal-footer templates-modal-footer">
+          <div class="footer-left">
+            <span id="label-template-edit-mode" class="form-mode-badge">New Template</span>
+          </div>
+          <div class="footer-right">
+            <button type="button" id="btn-template-edit-cancel" class="modal-btn secondary">Cancel</button>
+            <button type="button" id="btn-template-edit-save" class="modal-btn primary">Save Template</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Settings & Documentation Super-Modal -->
+  <div id="modal-settings" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card modal-settings-card">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="modal-icon">⚙️</span>
+          <h3 id="settings-modal-title">Settings &amp; Reference</h3>
+        </div>
+        <button type="button" id="btn-settings-modal-close" class="modal-close-btn" title="Close (Esc)">&times;</button>
+      </div>
+
+      <!-- Segmented Settings Tabs -->
+      <div class="settings-tab-nav">
+        <button type="button" id="tab-btn-prefs" class="settings-tab-btn active" data-tab="prefs">⚙️ Preferences &amp; Sync</button>
+        <button type="button" id="tab-btn-guide" class="settings-tab-btn" data-tab="guide">📖 Guide &amp; Hotkeys</button>
+      </div>
+
+      <div class="modal-body settings-modal-body custom-scroll">
+        <!-- Tab 1: Preferences & Sync -->
+        <div id="settings-tab-prefs" class="settings-tab-pane active">
+          
+          <!-- Local Folder Sync -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">📁 Local Folder Sync (OneDrive / Google Drive)</h4>
+            <p class="settings-desc">Select a local directory (such as a synchronized OneDrive, Google Drive, or shared folder) to automatically mirror your templates (<code>snowcow_templates.json</code>) to disk.</p>
+            
+            <div class="sync-folder-card">
+              <div class="sync-folder-info">
+                <span class="sync-status-label">Sync Folder:</span>
+                <span id="sync-folder-status" class="sync-status-badge disconnected">Not Connected</span>
+              </div>
+              <div class="sync-folder-actions">
+                <button type="button" id="btn-connect-sync-folder" class="modal-btn primary-sm">Connect Local Folder</button>
+                <button type="button" id="btn-sync-folder-now" class="modal-btn secondary-sm hidden">🔄 Sync Now</button>
+                <button type="button" id="btn-disconnect-sync-folder" class="modal-btn danger-sm hidden">Disconnect</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Image Defaults -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">🖼️ Image Compression Defaults</h4>
+            <p class="settings-desc">Choose default limits for pasted and uploaded screenshots in the minP Image Compressor.</p>
+            
+            <div class="settings-form-grid">
+              <div class="settings-form-field">
+                <label for="select-default-max-dim" class="form-label">Default Max Dimension</label>
+                <select id="select-default-max-dim" class="modal-select">
+                  <option value="1000">1000 px</option>
+                  <option value="1200" selected>1200 px (Default)</option>
+                  <option value="1600">1600 px</option>
+                  <option value="0">Original (No clamp)</option>
+                </select>
+              </div>
+              <div class="settings-form-field">
+                <label for="select-default-quality" class="form-label">Default JPEG/WebP Quality</label>
+                <select id="select-default-quality" class="modal-select">
+                  <option value="0.70">70% (High compression)</option>
+                  <option value="0.75">75% (Balanced)</option>
+                  <option value="0.80" selected>80% (Default standard)</option>
+                  <option value="0.85">85% (High fidelity)</option>
+                  <option value="0.90">90% (Maximum detail)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sidebar Dock Position -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">📌 Chrome Side Panel Position (Left / Right)</h4>
+            <p class="settings-desc">Google Chrome manages side panel docking (left vs. right screen edge) via its native browser appearance settings.*</p>
+            <div class="settings-action-row">
+              <button type="button" id="btn-open-chrome-appearance" class="modal-btn secondary-sm">Open Chrome Appearance Settings</button>
+              <span class="settings-subtext">*Or right-click the Side Panel header bar in Chrome.</span>
+            </div>
+          </div>
+
+          <!-- Educational Warning Reset -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">⚠️ Warnings &amp; Confirmations</h4>
+            <p class="settings-desc">If you previously checked <em>"Don't warn me about this again"</em> on the Expand Code notification, you can reset it here.</p>
+            <button type="button" id="btn-reset-suppressed-warnings" class="modal-btn secondary-sm">Reset Warning Suppressions</button>
+          </div>
+
+        </div>
+
+        <!-- Tab 2: Guide & Shortcuts -->
+        <div id="settings-tab-guide" class="settings-tab-pane hidden">
+          
+          <!-- Shortcuts Table -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">⌨️ Keyboard Shortcuts</h4>
+            <table class="shortcuts-table">
+              <thead>
+                <tr>
+                  <th>Shortcut</th>
+                  <th>Action</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><kbd>Alt</kbd> + <kbd>P</kbd></td>
+                  <td>Toggle Side Panel</td>
+                  <td>Open or close Snowcow from any browser tab (global Chrome hotkey).</td>
+                </tr>
+                <tr>
+                  <td><kbd>Alt</kbd> + <kbd>T</kbd></td>
+                  <td>Open Templates</td>
+                  <td>Instant access to your canned templates and snippets library.</td>
+                </tr>
+                <tr>
+                  <td><kbd>Alt</kbd> + <kbd>I</kbd></td>
+                  <td>Open Image Compressor</td>
+                  <td>Launch minP compressor and 10-slot image gallery.</td>
+                </tr>
+                <tr>
+                  <td><kbd>Alt</kbd> + <kbd>X</kbd></td>
+                  <td>Swap Field</td>
+                  <td>Toggle between Work Notes (Internal) and Comments (Customer).</td>
+                </tr>
+                <tr>
+                  <td><kbd>Esc</kbd></td>
+                  <td>Close Modal</td>
+                  <td>Closes any active modal and returns cursor focus to the note editor.</td>
+                </tr>
+                <tr>
+                  <td><kbd>Enter</kbd></td>
+                  <td>Apply Crop</td>
+                  <td>Confirms and applies crop selection while inside the Cropper modal.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Workflow Quick Reference -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">🚀 Snowcow Workflow Quick Reference</h4>
+            <div class="guide-grid">
+              <div class="guide-card">
+                <h5>⚡ Real-Time Live Sync</h5>
+                <p>Everything drafted in Snowcow is instantly sanitized and encoded into ServiceNow's native textarea wrapped in <code>[code]</code> tags with zero raw HTML lag.</p>
+              </div>
+              <div class="guide-card">
+                <h5>📑 Multi-Ticket Draft Segregation</h5>
+                <p>Notes are automatically indexed by ticket number (INC, RITM, SCTASK, CHG). Switching browser tabs preserves your drafts with zero cross-contamination.</p>
+              </div>
+              <div class="guide-card">
+                <h5>↺ Post Detection &amp; Recovery</h5>
+                <p>When you click ServiceNow's <em>Post</em> button, the editor resets for your next note. If you ever need to inspect what you sent, click the <b>Recover Last Post</b> (↺) button.</p>
+              </div>
+              <div class="guide-card">
+                <h5>🖼️ minP Canvas Compression &amp; Gallery</h5>
+                <p>Paste screenshots directly into the editor, crop them with <kbd>Enter</kbd>, and store up to 10 reusable assets in persistent slots with auto-insertion.</p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="footer-left">
+          <span class="settings-version-label">Snowcow v6.0 &bull; MV3 Side Panel</span>
+        </div>
+        <div class="footer-right">
+          <button type="button" id="btn-settings-close-bottom" class="modal-btn secondary">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="cropper.min.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
