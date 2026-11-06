@@ -1,7 +1,7 @@
 <div align="center">
   <img src="icons/icon128.png" alt="Snowcow Logo" width="128" height="128" />
   <h1>Snowcow</h1>
-  <p><strong>A rich-text workspace, ServiceNow `[code]` bridge, and `minP` image compression studio inside Chrome's Side Panel.</strong></p>
+  <p><strong>A rich-text ServiceNow ticket workspace, live `[code]` field bridge, and `minP` image compression studio inside Chrome's Side Panel.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Manifest-V3-003366?style=flat-square" alt="Manifest V3" />
     <img src="https://img.shields.io/badge/Version-6.1-1D428A?style=flat-square" alt="Version 6.1" />
@@ -13,31 +13,32 @@
 
 ## Overview
 
-**Snowcow** is a specialized productivity workspace built for IT analysts, support engineers, and ServiceNow power users. Running natively in the **Chrome Side Panel**, Snowcow pairs a full WYSIWYG rich-text editor with automatic ServiceNow `[code]...[/code]` tag translation, smart URL & ticket number linkification, multi-tab session management, and an integrated **`minP` Image Studio** for cropping, annotating, and compressing screenshots into lightweight inline Base64 JPEG payloads.
+**Snowcow** is a Chrome Side Panel extension built for IT analysts and ServiceNow users who draft formatted updates across multiple tickets. It pairs a WYSIWYG rich-text editor with two-way ServiceNow `[code]...[/code]` field synchronization, automatic per-ticket draft segregation, template snippets, and an integrated **`minP` Image Studio & Gallery** for resizing, cropping, and compressing inline screenshots.
 
 ---
 
 ## Key Features
 
-### 1. Rich-Text & ServiceNow `[code]` Bridge
-- **WYSIWYG Formatting**: Bold, italic, underline, strikethrough, ordered/unordered lists, indentation, font sizing (`1`–`7`), and custom text/highlight color palettes with recent-color memory.
-- **1-Click ServiceNow Injection**: Wraps your rich HTML in `[code]...[/code]` tags and injects it directly into the active ServiceNow ticket field (`Comments` or `Work Notes`) across standard forms, Next Experience / Polaris Shadow DOM workspaces, and iframes.
-- **Pull From Page**: Extracts existing content from the currently focused input/textarea on the page into Snowcow, automatically stripping outer `[code]...[/code]` wrappers for seamless editing.
-- **Raw HTML Toggle (`</>`)**: Switch between visual WYSIWYG editing and raw HTML source inspection at any time.
+### 1. Per-Ticket Draft Segregation & Safety Guards
+- **Automatic Ticket Detection (`INC`, `RITM`, `SCTASK`, `CHG`, `PRB`, `TASK`)**: Reads the ticket number from the active ServiceNow form and automatically loads that ticket's isolated draft state (retaining up to the 50 most recently edited tickets locally).
+- **Separate `Work Notes` & `Additional Comments` Buffers**: A segmented control at the top of the panel switches explicitly between **Work Notes (Internal)** and **Additional Comments (Customer)**, keeping both drafts separate for each ticket.
+- **Ticket-Mismatch Protection & Non-ServiceNow Lock Overlay**: Before writing to a page field, Snowcow verifies that the target frame's ticket ID matches the active draft (`expectedTicketId === currentFrameTicket`) to prevent cross-ticket overwrites when switching tabs. Focusing a non-ServiceNow tab displays a lock overlay until you return to a ticket.
+- **In-Place Field Actions & Post Recovery**:
+  - **Swap & Copy (`⇄ Swap`, `WN ➔ Comments`, `Comments ➔ WN`)**: Swap or copy contents between Work Notes and Additional Comments directly on the ticket.
+  - **Recover Last Post**: Captures a snapshot when you click `Post`, `Save`, or `Update` in ServiceNow (`psno_last_post`), allowing 1-click recovery if a form error or page reload discards your submission.
 
-### 2. Smart Linkification & Canned Responses
-- **Smart Linkify**: Automatically converts bare URLs, email addresses, and ServiceNow ticket identifiers (`INC`, `RITM`, `SCTASK`, `CHG`, `PRB`, `REQ`, `KB`) into clickable links—using clean link text (`Link: domain.com/...`) and auto-detecting your active `*.service-now.com` instance URL.
-- **Quick Links & Snippets**: Save reusable hyperlinks and multi-line HTML/text templates (`Snippets`) for instant 1-click insertion at the cursor.
+### 2. Two-Way Live `[code]` Sync & Rich-Text Formatting
+- **Continuous Two-Way Sync**: Typing or formatting in Snowcow updates the selected ServiceNow textarea in real time as single-line minified `[code]...[/code]` HTML (preventing ServiceNow's `white-space: pre-wrap` parser from inserting extra `<br>` gaps). Typing directly inside the ServiceNow textarea also updates Snowcow's editor and unwraps existing `[code]` blocks back into editable rich text.
+- **Formatting Toolbar**: Bold, italic, underline, strikethrough, headings (`H2`–`H4`), paragraphs, horizontal rules (`<hr>`), bulleted/numbered lists, blockquotes, hyperlinks, customizable tables (`⊞`), and a **Clean (`🧹`)** button to strip non-standard pasted styles.
+- **Expand Code Mode (`</>`)**: Optional session toggle that outputs indented, multi-line `[code]` HTML to the ServiceNow field for source inspection and template editing.
+- **Templates & Snippets**: Save and manage reusable rich-text templates for common ticket responses.
 
-### 3. `minP` Image Studio
-- **Paste or Drop to Edit**: Paste (`Ctrl+V`) or drag-and-drop any screenshot to launch the built-in **minP Image Studio** (or bypass directly to the editor depending on your settings).
-- **Crop & Annotate**: Powered by Cropper.js with freeform cropping, multi-color highlighter drawing (`Yellow`, `Red`, `Green`, `Blue`), and undo support.
-- **Real-Time JPEG Compression**: Live quality slider (`5%`–`100%`), max-dimension scaling, and a color-coded Base64 character budget gauge (`Green < 50k`, `Yellow < 100k`, `Red > 100k`) so inline images never exceed ServiceNow field limits.
-
-### 4. Multi-Tab Sessions, History & Popout Window
-- **Up to 5 Concurrent Tabs**: Draft notes for multiple tickets simultaneously (`Tab 1`–`Tab 5`) with automatic state persistence.
-- **Cleared Note History**: Accidentally cleared a note? Restore up to the last 5 cleared drafts from the **History** drawer.
-- **Popout Mode & Dark Mode**: Detach Snowcow into a standalone floating window (`480×750`) or toggle full Dark Mode (`#1a1d24`) from the Settings modal.
+### 3. `minP` Image Studio & 10-Slot Gallery
+- **Automatic Paste Compression**: Pasting an image (`Ctrl+V`) directly into the editor scales it to your configured default max width (`1200px` default) and compresses it to inline WebP (with JPEG fallback) at your default quality (`80%` default).
+- **`minP` Compressor Modal (`🖼️ Image`)**:
+  - Load screenshots via drag-and-drop, clipboard paste, file picker, or remote URL (`Fetch & Convert` or direct `Insert URL`).
+  - Crop images with Cropper.js, adjust **Quality (`5%`–`100%`)** and **Max Width (`px`)** sliders with live byte/KB size readouts, or step through and re-compress images already present in the current ticket (`◀ Image X of Y ▶`).
+- **10-Slot Persistent Image Gallery**: Save up to 10 frequently used diagrams or reference screenshots (`0/10`) for quick re-insertion across tickets.
 
 ---
 
@@ -50,7 +51,7 @@
 4. Click **Load unpacked** and select the root `snowcow` folder.
 
 ### Option 2: From Release Package (`.zip` / `.crx`)
-1. Download the latest `Snowcow-v6.1.zip` (or `.crx`) from the **Releases** page.
+1. Download the latest `Snowcow-v6.1.zip` (or `.crx`) from the [**Releases**](https://github.com/blainekyle/Snowcow/releases) page.
 2. Extract the `.zip` archive and load the extracted folder via **Load unpacked** on `chrome://extensions/`.
 
 ---
@@ -63,12 +64,12 @@ snowcow/
 │   ├── icon16.png         # 16×16 toolbar icon
 │   ├── icon48.png         # 48×48 extensions page icon
 │   └── icon128.png        # 128×128 store & README logo
-├── manifest.json          # Manifest V3 config (sidePanel, storage, activeTab, scripting)
-├── background.js          # Service worker configuring click-to-open Side Panel behavior
-├── content.js             # Deep Shadow DOM / iframe active-element bridges for ServiceNow
+├── manifest.json          # Manifest V3 config (sidePanel, storage, activeTab, scripting, Alt+P)
+├── background.js          # Service worker configuring Side Panel behavior
+├── content.js             # ServiceNow ticket ID detection, 2-way field sync & pre-post snapshot bridge
 ├── panel.html             # Side Panel UI, toolbar, modals & minP Image Studio markup
-├── panel.css              # Light/Dark theme variables & responsive panel layout
-├── panel.js               # Editor engine, linkifier, storage manager & minP studio logic
+├── panel.css              # Light/dark theme styles & responsive panel layout
+├── panel.js               # Per-ticket draft manager, WYSIWYG editor, templates & minP studio/gallery logic
 ├── cropper.min.css        # Bundled Cropper.js v1.6.1 stylesheet
 └── cropper.min.js         # Bundled Cropper.js v1.6.1 library
 ```
@@ -77,6 +78,7 @@ snowcow/
 
 ## Permissions
 
-- **`sidePanel`**: Hosts the persistent Snowcow editor alongside your active browser tab.
-- **`storage`**: Stores tabs, snippets, quick links, history, and user preferences locally (`chrome.storage.local` and `chrome.storage.sync`).
-- **`activeTab` & `scripting`**: Used only when you click **Insert to Page**, **Pull From Page**, or **Linkify** (to detect the current `*.service-now.com` origin and interact with the focused ticket field).
+- **`sidePanel`**: Runs the Snowcow workspace in Chrome's Side Panel (`Alt+P` default shortcut).
+- **`storage` & `unlimitedStorage`**: Stores per-ticket drafts, templates/snippets, the 10-slot image gallery, last-post recovery snapshots, and user settings locally.
+- **`activeTab`, `scripting` & `*://*.service-now.com/*`**: Connects the Side Panel to ServiceNow ticket frames to detect the active ticket ID and synchronize `Work Notes` and `Additional Comments`.
+- **`clipboardRead`**: Supports pasting screenshots into the `minP` Image Studio via the **Paste Clipboard** button.
