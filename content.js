@@ -61,8 +61,14 @@
       clean = clean.substring(6, clean.length - 7);
     }
 
-    // Collapse spaces between tags, remove newlines, trim
-    const minified = clean.replace(/>\s+</g, '><').replace(/\r?\n/g, ' ').trim();
+    // Preserve <pre> newlines as <br>, collapse inter-tag whitespace across line breaks, remove newlines, trim
+    const withPreProtected = clean.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (m) =>
+      m.replace(/\r?\n/g, '<br>')
+    );
+    const minified = withPreProtected
+      .replace(/>\s*\r?\n\s*</g, '><')
+      .replace(/\r?\n/g, ' ')
+      .trim();
     if (!minified) return '';
 
     return `[code]${minified}[/code]`;
