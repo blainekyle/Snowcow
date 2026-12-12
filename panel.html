@@ -57,12 +57,32 @@
               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
             </svg>
           </button>
-          <button id="btn-recover-post" class="icon-btn" title="Recover Last Post (Disabled: no recent post)" disabled>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="1 4 1 10 7 10"></polyline>
-              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
-            </svg>
-          </button>
+          <div class="recover-split-group" id="recover-split-group">
+            <button type="button" id="btn-recover-post" class="icon-btn recover-main-btn" title="Recover Last Post (Disabled: no recent post)" disabled>
+              <svg class="recover-icon-svg" width="18" height="18" viewBox="0 0 903.07 939.01" aria-hidden="true">
+                <path class="recover-star" d="M187.26,339.01l-29.04-142.9c-1.66-8.17,8.24-13.57,14.21-7.76l104.48,101.73c13.23,12.88,31.96,18.38,50.05,14.71l142.9-29.04c8.17-1.66,13.57,8.24,7.76,14.21l-101.73,104.48c-12.88,13.23-18.38,31.96-14.71,50.05l29.04,142.9c1.66,8.17-8.24,13.57-14.21,7.76l-104.48-101.73c-13.23-12.88-31.96-18.38-50.05-14.71l-142.9,29.04c-8.17,1.66-13.57-8.24-7.76-14.21l101.73-104.48c12.88-13.23,18.38-31.96,14.71-50.05Z"></path>
+                <path class="recover-arrow-tail" d="M140.6,717.41l100.66-88.69c-7.96-8.19-15.33-16.96-22.05-26.22l-112.49,73.12c10.3,14.74,21.62,28.72,33.89,41.79Z"></path>
+                <path class="recover-arrow-tail" d="M182.46,526.44l-122.61,57.1c4.13,12.02,8.87,23.75,14.15,35.18l119.46-61.28c-4.34-10-8.03-20.34-11-31Z"></path>
+                <path class="recover-arrow-main" d="M412.62,89.36c-135.31,0-253.77,72.07-319.13,179.91L27.68,203.48v229.01h229.01l-63.89-63.89c36.43-85.36,121.13-145.2,219.81-145.2,131.94,0,238.9,106.96,238.9,238.9s-106.96,238.9-238.9,238.9c-47.34,0-91.45-13.78-128.57-37.54l-86.53,103.3c60.78,42.99,134.98,68.27,215.09,68.27,205.96,0,372.93-166.97,372.93-372.93S618.58,89.36,412.62,89.36Z"></path>
+                <path class="recover-arrow-tail" d="M252.87,639.9l-98.02,91.89c9.04,8.65,18.52,16.86,28.4,24.57l90.57-99.62c-7.3-5.22-14.3-10.85-20.95-16.84Z"></path>
+                <path class="recover-star" d="M742.53,134.43l144.34-20.75c8.25-1.19,13.07,9.01,6.92,14.63l-107.58,98.44c-13.62,12.46-20.19,30.85-17.57,49.12l20.75,144.34c1.19,8.25-9.01,13.07-14.63,6.92l-98.44-107.58c-12.46-13.62-30.85-20.19-49.12-17.57l-144.34,20.75c-8.25,1.19-13.07-9.01-6.92-14.63l107.58-98.44c13.62-12.46,20.19-30.85,17.57-49.12l-20.75-144.34c-1.19-8.25,9.01-13.07,14.63-6.92l98.44,107.58c12.46,13.62,30.85,20.19,49.12,17.57Z"></path>
+                <path class="recover-star" d="M533.09,738.96l-68.15-128.92c-3.9-7.37,4.08-15.34,11.45-11.45l128.92,68.15c16.32,8.63,35.85,8.63,52.17,0l128.92-68.15c7.37-3.9,15.34,4.08,11.45,11.45l-68.15,128.92c-8.63,16.32-8.63,35.85,0,52.17l68.15,128.92c3.9,7.37-4.08,15.34-11.45,11.45l-128.92-68.15c-16.32-8.63-35.85-8.63-52.17,0l-128.92,68.15c-7.37,3.9-15.34-4.08-11.45-11.45l68.15-128.92c8.63-16.32,8.63-35.85,0-52.17Z"></path>
+                <path class="recover-star" d="M83.23,85.8l12.13-12.45c5.81-5.97,15.85-.84,14.41,7.37l-3.01,17.12c-3.19,18.18,2.81,36.76,16.04,49.64l12.45,12.13c5.97,5.81.84,15.85-7.37,14.41l-17.12-3.01c-18.18-3.19-36.76,2.81-49.64,16.04l-12.13,12.45c-5.81,5.97-15.85.84-14.41-7.37l3.01-17.12c3.19-18.18-2.81-36.76-16.04-49.64l-12.45-12.13c-5.97-5.81-.84-15.85,7.37-14.41l17.12,3.01c18.18,3.19,36.76-2.81,49.64-16.04Z"></path>
+              </svg>
+            </button>
+            <button type="button" id="btn-recover-history" class="icon-btn recover-caret-btn" title="Recent cached drafts (Disabled: empty)" aria-haspopup="true" aria-expanded="false" disabled>
+              <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
+                <path d="M1.4 3L5 7.4L8.6 3Z" fill="currentColor"></path>
+              </svg>
+            </button>
+            <div id="recover-history-menu" class="recover-history-menu hidden" role="menu" aria-label="Recent cached drafts">
+              <div class="recover-history-header">
+                <span id="recover-history-title" class="recover-history-title">Recent Cached Drafts (0)</span>
+                <button type="button" id="btn-clear-recover-history" class="recover-history-clear-btn" title="Clear cached draft history">Clear</button>
+              </div>
+              <div id="recover-history-list" class="recover-history-list custom-scroll"></div>
+            </div>
+          </div>
           <button id="btn-settings" class="icon-btn" title="Settings & Sync">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3"></circle>
@@ -96,6 +116,7 @@
         <button type="button" class="tool-btn" data-command="italic" title="Italic (Ctrl+I)"><i>I</i></button>
         <button type="button" class="tool-btn" data-command="underline" title="Underline (Ctrl+U)"><u>U</u></button>
         <button type="button" class="tool-btn" data-command="strikeThrough" title="Strikethrough"><s>S</s></button>
+        <button type="button" class="tool-btn" id="btn-inline-code" title="Inline Code (&lt;code&gt;)"><code>`c`</code></button>
       </div>
 
       <div class="toolbar-divider"></div>
@@ -114,6 +135,7 @@
         <button type="button" class="tool-btn" data-command="insertUnorderedList" title="Bullet List">• List</button>
         <button type="button" class="tool-btn" data-command="insertOrderedList" title="Numbered List">1. List</button>
         <button type="button" class="tool-btn" data-command="formatBlock" data-val="blockquote" title="Quote">“”</button>
+        <button type="button" class="tool-btn" data-command="formatBlock" data-val="pre" title="Code Block (&lt;pre&gt;)">Pre</button>
       </div>
 
       <div class="toolbar-divider"></div>
@@ -478,10 +500,12 @@
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="italic" title="Italic"><i>I</i></button>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="underline" title="Underline"><u>U</u></button>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+                <button type="button" class="tmpl-tool-btn" id="btn-tmpl-inline-code" title="Inline Code (&lt;code&gt;)">`c`</button>
                 <div class="tmpl-tool-div"></div>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="h2" title="Heading 2">H2</button>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="h3" title="Heading 3">H3</button>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="p" title="Paragraph">P</button>
+                <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="formatBlock" data-val="pre" title="Code Block (&lt;pre&gt;)">Pre</button>
                 <div class="tmpl-tool-div"></div>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="insertUnorderedList" title="Bullet List">• List</button>
                 <button type="button" class="tmpl-tool-btn" data-tmpl-cmd="insertOrderedList" title="Numbered List">1. List</button>
@@ -532,7 +556,7 @@
           <!-- Local Folder Sync -->
           <div class="settings-section">
             <h4 class="settings-section-title">📁 Local Folder Sync (OneDrive / Google Drive)</h4>
-            <p class="settings-desc">Select a local directory (such as a synchronized OneDrive, Google Drive, or shared folder) to automatically mirror your templates (<code>snowcow_templates.json</code>) to disk.</p>
+            <p class="settings-desc">Select a local directory (such as a synchronized OneDrive, Google Drive, or shared folder) for automatic two-way timestamp sync of your templates (<code>snowcow_templates.json</code>) across sessions and workstations.</p>
             
             <div class="sync-folder-card">
               <div class="sync-folder-info">
@@ -639,6 +663,16 @@
                   <td>Apply Crop</td>
                   <td>Confirms and applies crop selection while inside the Cropper modal.</td>
                 </tr>
+                <tr>
+                  <td><kbd>Shift</kbd> + <kbd>Enter</kbd></td>
+                  <td>Exit <code>&lt;pre&gt;</code> Block</td>
+                  <td>Exits a multi-line <code>&lt;pre&gt;</code> code block into a new paragraph below (plain <kbd>Enter</kbd> adds a line break).</td>
+                </tr>
+                <tr>
+                  <td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td>
+                  <td>Unlink Auto-URL</td>
+                  <td>Press once right after pasting or typing a URL to revert an auto-link back to plain text.</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -656,8 +690,8 @@
                 <p>Notes are automatically indexed by ticket number (INC, RITM, SCTASK, CHG). Switching browser tabs preserves your drafts with zero cross-contamination.</p>
               </div>
               <div class="guide-card">
-                <h5>↺ Post Detection &amp; Recovery</h5>
-                <p>When you click ServiceNow's <em>Post</em> button, the editor resets for your next note. If you ever need to inspect what you sent, click the <b>Recover Last Post</b> (↺) button.</p>
+                <h5>✨ Post Detection &amp; 10-Draft Recovery</h5>
+                <p>When you click ServiceNow's <em>Post</em> button, the editor resets for your next note. Click <b>Recover</b> for instant 1-click restore, or click <b>▾</b> beside it to pick from your last 10 cached drafts.</p>
               </div>
               <div class="guide-card">
                 <h5>🖼️ minP Canvas Compression &amp; Gallery</h5>
@@ -671,7 +705,7 @@
 
       <div class="modal-footer">
         <div class="footer-left">
-          <span class="settings-version-label">Snowcow v6.0 &bull; MV3 Side Panel</span>
+          <span id="settings-version-label" class="settings-version-label">Snowcow v6.2 &bull; MV3 Side Panel</span>
         </div>
         <div class="footer-right">
           <button type="button" id="btn-settings-close-bottom" class="modal-btn secondary">Close</button>
@@ -681,6 +715,7 @@
   </div>
 
   <script src="cropper.min.js"></script>
+  <script src="html-sanitizer.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

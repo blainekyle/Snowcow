@@ -1,0 +1,24 @@
+{
+  "cdpPort": 9333,
+  "profileDir": "%LOCALAPPDATA%\\Snowcow-Dev-Tester\\UserData",
+  "browserInstallDir": "%LOCALAPPDATA%\\Snowcow-Dev-Tester\\chrome",
+  "chromeExecutable": "",
+  "serviceNowStartUrl": "",
+  "lastPublishedCwsVersion": "6.1",
+  "publishedBaseline": {
+    "permissions": [
+      "sidePanel",
+      "storage",
+      "unlimitedStorage",
+      "activeTab",
+      "scripting",
+      "clipboardRead"
+    ],
+    "host_permissions": [
+      "*://*.service-now.com/*"
+    ],
+    "content_script_matches": [
+      "*://*.service-now.com/*"
+    ]
+  }
+}

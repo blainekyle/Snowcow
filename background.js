@@ -5,19 +5,20 @@ chrome.sidePanel
   .setPanelBehavior({ openPanelOnActionClick: true })
   .catch((error) => console.error('[Snowcow] Error setting side panel behavior:', error));
 
-// Auto-inject content script into existing ServiceNow tabs upon extension install/reload
-chrome.runtime.onInstalled.addListener(() => {
+// Inject content bridge into any already-open ServiceNow tabs (on install, hot-reload, or session restore)
+function injectBridgeIntoOpenServiceNowTabs() {
   chrome.tabs.query({ url: '*://*.service-now.com/*' }, (tabs) => {
-    if (tabs) {
-      for (const tab of tabs) {
-        if (tab.id) {
-          chrome.scripting.executeScript({
-            target: { tabId: tab.id, allFrames: true },
-            files: ['content.js']
-          }).catch(() => {});
-        }
+    if (!tabs) return;
+    for (const tab of tabs) {
+      if (tab.id) {
+        chrome.scripting.executeScript({
+          target: { tabId: tab.id, allFrames: true },
+          files: ['html-sanitizer.js', 'content.js']
+        }).catch(() => {});
       }
     }
   });
-});
+}
 
+chrome.runtime.onInstalled.addListener(injectBridgeIntoOpenServiceNowTabs);
+chrome.runtime.onStartup.addListener(injectBridgeIntoOpenServiceNowTabs);

@@ -48,6 +48,22 @@ body {
   user-select: none;
 }
 
+/* Hidden-by-default 2px perimeter indicator active only on Canary builds */
+body::after {
+  content: "";
+  display: none;
+  position: fixed;
+  inset: 0;
+  border: 2px solid #f59e0b;
+  pointer-events: none;
+  z-index: 2147483647;
+  box-sizing: border-box;
+}
+
+body.is-canary::after {
+  display: block;
+}
+
 .app-container {
   display: flex;
   flex-direction: column;
@@ -161,6 +177,215 @@ body {
 
 .icon-btn.hidden {
   display: none !important;
+}
+
+/* Custom Vector Restore + Starburst Icon (adapted from restoreico.svg for dark UI) */
+.recover-icon-svg {
+  display: block;
+  overflow: visible;
+}
+
+.recover-arrow-main,
+.recover-arrow-tail {
+  fill: currentColor;
+}
+
+.recover-arrow-main,
+.recover-star {
+  stroke: var(--bg-surface);
+  stroke-width: 84px;
+  stroke-miterlimit: 10;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
+}
+
+.recover-star {
+  fill: currentColor;
+}
+
+#btn-recover-post:not(:disabled) .recover-star {
+  fill: #e6952b;
+}
+
+#btn-recover-post:not(:disabled):hover .recover-star {
+  fill: #fbbf24;
+}
+
+#btn-recover-post:not(:disabled):hover .recover-arrow-main,
+#btn-recover-post:not(:disabled):hover .recover-star {
+  stroke: var(--bg-surface-hover);
+}
+
+/* Split Recover Button + Adjacent Downward Caret & History Dropdown */
+.recover-split-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.recover-split-group .recover-main-btn {
+  width: 26px;
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
+}
+
+.recover-split-group .recover-caret-btn {
+  width: 14px;
+  padding: 0;
+  margin-left: -1px;
+  border-top-left-radius: 2px;
+  border-bottom-left-radius: 2px;
+}
+
+.recover-split-group .recover-caret-btn.active {
+  background: var(--bg-surface-hover);
+  color: var(--text-main);
+}
+
+.recover-history-menu {
+  position: fixed;
+  top: 38px;
+  right: 8px;
+  width: min(300px, calc(100vw - 16px));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  z-index: 1200;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.recover-history-menu.hidden {
+  display: none !important;
+}
+
+.recover-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--bg-app);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.recover-history-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.recover-history-clear-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.recover-history-clear-btn:hover {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
+.recover-history-list {
+  max-height: 290px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.recover-history-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background 0.12s ease;
+  font-family: var(--font-sans);
+}
+
+.recover-history-item:last-child {
+  border-bottom: none;
+}
+
+.recover-history-item:hover,
+.recover-history-item:focus-visible {
+  background: var(--bg-surface-hover);
+  outline: none;
+}
+
+.recover-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+.recover-item-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.recover-item-ticket {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text-main);
+  font-size: 10.5px;
+}
+
+.recover-item-field {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+
+.recover-item-field.work_notes {
+  color: var(--worknotes-gold);
+  background: var(--worknotes-bg);
+  border: 1px solid var(--worknotes-border);
+}
+
+.recover-item-field.comments {
+  color: var(--comments-purple);
+  background: var(--comments-bg);
+  border: 1px solid var(--comments-border);
+}
+
+.recover-item-time {
+  color: var(--text-dim);
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.recover-item-snippet {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
 }
 
 .segmented-control {
@@ -417,6 +642,16 @@ body {
   margin: 6px 0 10px 22px;
 }
 
+.editor-content a {
+  color: #60a5fa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.editor-content a:hover {
+  color: #93c5fd;
+}
+
 .editor-content blockquote {
   border-left: 3px solid var(--accent-green-hover);
   background: rgba(255, 255, 255, 0.03);
@@ -433,6 +668,35 @@ body {
   padding: 2px 5px;
   border-radius: var(--radius-sm);
   color: #38bdf8;
+}
+
+.editor-content pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  margin: 8px 0 12px 0;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.editor-content pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  color: inherit;
+  font-size: inherit;
+}
+
+.tool-btn code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: inherit;
 }
 
 .editor-content table {

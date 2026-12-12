@@ -1,8 +1,11 @@
-# Local development archive & untidy dev artifacts
+# Local development archives & untidy dev artifacts
 .ignore/
+.old/
+.ref-ag/
 
 # Release artifacts (attached via GitHub Releases, not tracked in source tree)
 release/
+releases/
 *.crx
 *.zip
 
@@ -10,8 +13,10 @@ release/
 *.pem
 *.key
 
-# Design & OS metadata files
+# Design, Node & OS metadata files
 *.psd
+node_modules/
 .DS_Store
 Thumbs.db
 desktop.ini
+*.log

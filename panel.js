@@ -1,11 +1,237 @@
 // Snowcow - UI Controller & Two-Way ServiceNow Bridge
 
+// Pure Two-Way Template Timestamp & Tombstone Reconciliation Engine
+const SnowcowSync = (() => {
+  const TOMBSTONE_TTL_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
+
+  function getTemplateStamp(tmpl) {
+    if (!tmpl || typeof tmpl !== 'object') return 0;
+    return Math.max(Number(tmpl.updated) || 0, Number(tmpl.created) || 0);
+  }
+
+  function normalizeTemplateRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+    const content = typeof raw.content === 'string' ? raw.content.trim() : '';
+    if (!title || !content) return null;
+    const fallbackSlug = 'tmpl_ext_' + title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    const id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : fallbackSlug;
+    const created = Number(raw.created) || Number(raw.updated) || 0;
+    const updated = Number(raw.updated) || created || 0;
+    return {
+      ...raw,
+      id,
+      title,
+      category: raw.category || 'custom',
+      customTag: raw.customTag || '',
+      content,
+      created,
+      updated,
+      isBuiltIn: Boolean(raw.isBuiltIn)
+    };
+  }
+
+  function templatesAreIdentical(a, b) {
+    if (!a || !b) return false;
+    return (
+      a.id === b.id &&
+      a.title === b.title &&
+      (a.category || 'custom') === (b.category || 'custom') &&
+      (a.customTag || '') === (b.customTag || '') &&
+      a.content === b.content &&
+      getTemplateStamp(a) === getTemplateStamp(b) &&
+      Boolean(a.isBuiltIn) === Boolean(b.isBuiltIn)
+    );
+  }
+
+  function parseTemplateSyncPayload(rawInput) {
+    const parsed = typeof rawInput === 'string' ? JSON.parse(rawInput) : rawInput;
+    if (Array.isArray(parsed)) {
+      return {
+        schemaVersion: 1,
+        templates: parsed,
+        tombstones: {}
+      };
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.templates)) {
+      const tombs = (parsed.tombstones && typeof parsed.tombstones === 'object' && !Array.isArray(parsed.tombstones))
+        ? parsed.tombstones
+        : {};
+      return {
+        schemaVersion: Number(parsed.schemaVersion) || 2,
+        templates: parsed.templates,
+        tombstones: tombs
+      };
+    }
+    throw new Error('JSON must be an array of templates or a Snowcow v2 sync object');
+  }
+
+  function reconcileTemplatesTwoWay(localRawList, localRawTombs, remoteRawList, remoteRawTombs, nowMs = Date.now()) {
+    const cutoff = nowMs - TOMBSTONE_TTL_MS;
+    const localTombs = (localRawTombs && typeof localRawTombs === 'object') ? localRawTombs : {};
+    const remoteTombs = (remoteRawTombs && typeof remoteRawTombs === 'object') ? remoteRawTombs : {};
+
+    // 1. Merge deletion tombstones (newest deletion timestamp per ID wins)
+    const mergedTombstones = {};
+    for (const [id, ts] of Object.entries(localTombs)) {
+      const num = Number(ts) || 0;
+      if (id && num >= cutoff) mergedTombstones[id] = num;
+    }
+    for (const [id, ts] of Object.entries(remoteTombs)) {
+      const num = Number(ts) || 0;
+      if (id && num >= cutoff) {
+        mergedTombstones[id] = Math.max(mergedTombstones[id] || 0, num);
+      }
+    }
+
+    // 2. Normalize & deduplicate local and remote lists by ID (keeping newest copy if duplicates exist)
+    const localOrdered = [];
+    const localMap = new Map();
+    for (const item of (Array.isArray(localRawList) ? localRawList : [])) {
+      const norm = normalizeTemplateRecord(item);
+      if (!norm) continue;
+      if (!localMap.has(norm.id)) {
+        localOrdered.push(norm.id);
+        localMap.set(norm.id, norm);
+      } else if (getTemplateStamp(norm) > getTemplateStamp(localMap.get(norm.id))) {
+        localMap.set(norm.id, norm);
+      }
+    }
+
+    const remoteOrdered = [];
+    const remoteMap = new Map();
+    for (const item of (Array.isArray(remoteRawList) ? remoteRawList : [])) {
+      const norm = normalizeTemplateRecord(item);
+      if (!norm) continue;
+      if (!remoteMap.has(norm.id)) {
+        remoteOrdered.push(norm.id);
+        remoteMap.set(norm.id, norm);
+      } else if (getTemplateStamp(norm) > getTemplateStamp(remoteMap.get(norm.id))) {
+        remoteMap.set(norm.id, norm);
+      }
+    }
+
+    let pulledAdded = 0;
+    let pulledUpdated = 0;
+    let pulledDeleted = 0;
+
+    // 3. Reconcile items currently known locally (preserving local order)
+    const survivingLocal = [];
+    for (const id of localOrdered) {
+      const loc = localMap.get(id);
+      const locTs = getTemplateStamp(loc);
+      const rem = remoteMap.get(id);
+      const delTs = mergedTombstones[id] || 0;
+
+      if (rem) {
+        const remTs = getTemplateStamp(rem);
+        const newestTs = Math.max(locTs, remTs);
+        if (delTs > newestTs) {
+          pulledDeleted++;
+          continue;
+        }
+        if (delTs > 0) delete mergedTombstones[id];
+        if (remTs > locTs) {
+          if (!templatesAreIdentical(loc, rem)) pulledUpdated++;
+          survivingLocal.push(rem);
+        } else {
+          survivingLocal.push(loc);
+        }
+      } else {
+        if (delTs > locTs) {
+          pulledDeleted++;
+          continue;
+        }
+        if (delTs > 0) delete mergedTombstones[id];
+        survivingLocal.push(loc);
+      }
+    }
+
+    // 4. Reconcile items present only on remote disk
+    const newlyPulled = [];
+    for (const id of remoteOrdered) {
+      if (localMap.has(id)) continue;
+      const rem = remoteMap.get(id);
+      const remTs = getTemplateStamp(rem);
+      const delTs = mergedTombstones[id] || 0;
+      if (delTs > remTs) {
+        // Deleted locally more recently than remote copy's timestamp -> keep deleted
+        continue;
+      }
+      if (delTs > 0) delete mergedTombstones[id];
+      newlyPulled.push(rem);
+      pulledAdded++;
+    }
+
+    const mergedTemplates = [...newlyPulled, ...survivingLocal];
+
+    const stableTombsJson = (obj) => {
+      const keys = Object.keys(obj || {}).sort();
+      const sorted = {};
+      for (const k of keys) sorted[k] = Number(obj[k]) || 0;
+      return JSON.stringify(sorted);
+    };
+
+    const tombsChangedFromLocal = stableTombsJson(mergedTombstones) !== stableTombsJson(localTombs);
+    const tombsChangedFromRemote = stableTombsJson(mergedTombstones) !== stableTombsJson(remoteTombs);
+
+    const localChanged = pulledAdded > 0 || pulledUpdated > 0 || pulledDeleted > 0 || tombsChangedFromLocal;
+
+    let remoteTemplatesMatch = mergedTemplates.length === remoteOrdered.length;
+    if (remoteTemplatesMatch) {
+      for (let i = 0; i < mergedTemplates.length; i++) {
+        const m = mergedTemplates[i];
+        const r = remoteMap.get(remoteOrdered[i]);
+        if (!templatesAreIdentical(m, r)) {
+          remoteTemplatesMatch = false;
+          break;
+        }
+      }
+    }
+    const remoteChanged = !remoteTemplatesMatch || tombsChangedFromRemote;
+
+    return {
+      templates: mergedTemplates,
+      tombstones: mergedTombstones,
+      pulledAdded,
+      pulledUpdated,
+      pulledDeleted,
+      localChanged,
+      remoteChanged
+    };
+  }
+
+  function serializeTemplateSyncPayload(templates, tombstones, nowMs = Date.now()) {
+    return JSON.stringify({
+      schemaVersion: 2,
+      updatedAt: nowMs,
+      templates: Array.isArray(templates) ? templates : [],
+      tombstones: (tombstones && typeof tombstones === 'object') ? tombstones : {}
+    }, null, 2);
+  }
+
+  return {
+    getTemplateStamp,
+    normalizeTemplateRecord,
+    parseTemplateSyncPayload,
+    reconcileTemplatesTwoWay,
+    serializeTemplateSyncPayload
+  };
+})();
+globalThis.SnowcowSync = SnowcowSync;
+
 document.addEventListener('DOMContentLoaded', () => {
   const editor = document.getElementById('editor');
   const statWords = document.getElementById('stat-words');
   const statChars = document.getElementById('stat-chars');
   const btnClear = document.getElementById('btn-clear');
+  const recoverSplitGroup = document.getElementById('recover-split-group');
   const btnRecoverPost = document.getElementById('btn-recover-post');
+  const btnRecoverHistory = document.getElementById('btn-recover-history');
+  const recoverHistoryMenu = document.getElementById('recover-history-menu');
+  const recoverHistoryTitle = document.getElementById('recover-history-title');
+  const recoverHistoryList = document.getElementById('recover-history-list');
+  const btnClearRecoverHistory = document.getElementById('btn-clear-recover-history');
   const btnExpandCode = document.getElementById('btn-expand-code');
   const modalExpandWarning = document.getElementById('modal-expand-warning');
   const btnModalClose = document.getElementById('btn-modal-close');
@@ -13,6 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnModalConfirm = document.getElementById('btn-modal-confirm');
   const chkDontWarnExpand = document.getElementById('chk-dont-warn-expand');
   const btnCleanStyles = document.getElementById('btn-clean-styles');
+  const btnInlineCode = document.getElementById('btn-inline-code');
   const btnInsertTable = document.getElementById('btn-insert-table');
   const btnSwapFields = document.getElementById('btn-swap-fields');
   const btnCopyWnToCm = document.getElementById('btn-copy-wn-to-cm');
@@ -126,6 +353,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const templateFormattingToolbar = document.getElementById('template-formatting-toolbar');
   const toggleEyeIcon = document.getElementById('toggle-eye-icon');
   const btnTmplInsertTable = document.getElementById('btn-tmpl-insert-table');
+  const btnTmplInlineCode = document.getElementById('btn-tmpl-inline-code');
   const labelTemplateEditMode = document.getElementById('label-template-edit-mode');
   const btnTemplateEditCancel = document.getElementById('btn-template-edit-cancel');
   const btnTemplateEditSave = document.getElementById('btn-template-edit-save');
@@ -150,6 +378,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Templates State
   let userTemplates = [];
+  let templateTombstones = {};
   let activeTemplateCategory = 'all';
   let templateSearchQuery = '';
   let editingTemplateId = null;
@@ -195,6 +424,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let activeTabInfo = null;
   let lastTicketUrl = null;
   let isInternalSync = false;
+  const MAX_RECOVER_HISTORY = 10;
+  let postHistory = [];
   let lastPost = null;
 
   // Segregated drafts keyed by Ticket ID (e.g. INC0010001, RITM0010001, _unassigned)
@@ -227,16 +458,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // Restore Ticket Drafts, Last Post, image gallery, and warning suppressions from local storage
+  // Restore Ticket Drafts, Recent Post History, image gallery, templates, tombstones, and settings
   chrome.storage.local.get([
     'psno_ticket_drafts',
     'psno_field_drafts',
     'psno_target_field',
+    'snowcow_post_history',
     'psno_last_post',
     'snowcow_suppress_expand_warning',
     'snowcow_image_gallery',
     'psno_image_gallery',
     'snowcow_templates',
+    'snowcow_template_tombstones',
     'psno_templates',
     'snowcow_sync_folder_name',
     'snowcow_settings'
@@ -254,8 +487,16 @@ document.addEventListener('DOMContentLoaded', () => {
       };
     }
 
-    if (result.psno_last_post) {
-      lastPost = result.psno_last_post;
+    if (Array.isArray(result.snowcow_post_history) && result.snowcow_post_history.length > 0) {
+      postHistory = result.snowcow_post_history
+        .filter(item => item && item.html && !isContentEmpty(item.html))
+        .slice(0, MAX_RECOVER_HISTORY);
+      lastPost = postHistory[0] || null;
+      updateRecoverButton();
+    } else if (result.psno_last_post && result.psno_last_post.html && !isContentEmpty(result.psno_last_post.html)) {
+      postHistory = [result.psno_last_post];
+      lastPost = postHistory[0];
+      chrome.storage.local.set({ snowcow_post_history: postHistory });
       updateRecoverButton();
     }
 
@@ -281,6 +522,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     updateGalleryBadgeAndStats();
 
+    if (result.snowcow_template_tombstones && typeof result.snowcow_template_tombstones === 'object') {
+      templateTombstones = result.snowcow_template_tombstones;
+    }
+
     if (result.snowcow_templates && Array.isArray(result.snowcow_templates) && result.snowcow_templates.length > 0) {
       userTemplates = result.snowcow_templates;
     } else if (result.psno_templates && Array.isArray(result.psno_templates) && result.psno_templates.length > 0) {
@@ -304,19 +549,188 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     updateTemplateCounts();
 
+    // Restore persisted sync folder handle after templates & tombstones are loaded so 2-way merge has full state
+    restorePersistedSyncFolderHandle();
+
     updateExpandCodeButton();
     checkActiveTab();
   });
 
+  function formatRelativeTime(timestamp) {
+    if (!timestamp) return '';
+    const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+    if (diffSec < 45) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    try {
+      return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function isRecoverHistoryMenuOpen() {
+    return Boolean(recoverHistoryMenu && !recoverHistoryMenu.classList.contains('hidden'));
+  }
+
+  function positionRecoverHistoryMenu() {
+    if (!recoverHistoryMenu || !recoverSplitGroup) return;
+    const rect = recoverSplitGroup.getBoundingClientRect();
+    const menuWidth = Math.min(300, Math.max(200, window.innerWidth - 16));
+    recoverHistoryMenu.style.width = `${menuWidth}px`;
+    const idealLeft = rect.right - menuWidth;
+    const clampedLeft = Math.max(8, Math.min(idealLeft, window.innerWidth - menuWidth - 8));
+    recoverHistoryMenu.style.left = `${clampedLeft}px`;
+    recoverHistoryMenu.style.right = 'auto';
+    recoverHistoryMenu.style.top = `${Math.round(rect.bottom + 6)}px`;
+  }
+
+  function closeRecoverHistoryMenu() {
+    if (recoverHistoryMenu) recoverHistoryMenu.classList.add('hidden');
+    if (btnRecoverHistory) {
+      btnRecoverHistory.classList.remove('active');
+      btnRecoverHistory.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function renderRecoverHistoryMenu() {
+    if (!recoverHistoryList) return;
+    recoverHistoryList.innerHTML = '';
+    if (recoverHistoryTitle) {
+      recoverHistoryTitle.textContent = `Recent Cached Drafts (${postHistory.length})`;
+    }
+
+    postHistory.forEach((entry, idx) => {
+      const itemBtn = document.createElement('button');
+      itemBtn.type = 'button';
+      itemBtn.className = 'recover-history-item';
+      itemBtn.setAttribute('role', 'menuitem');
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'recover-item-meta';
+
+      const badgesWrap = document.createElement('div');
+      badgesWrap.className = 'recover-item-badges';
+
+      const ticketSpan = document.createElement('span');
+      ticketSpan.className = 'recover-item-ticket';
+      const tidLabel = (entry.ticketId && entry.ticketId !== '_unassigned') ? entry.ticketId : 'Ticket';
+      ticketSpan.textContent = idx === 0 ? `${tidLabel}` : tidLabel;
+
+      const fieldSpan = document.createElement('span');
+      const isComments = entry.field === 'comments';
+      fieldSpan.className = `recover-item-field ${isComments ? 'comments' : 'work_notes'}`;
+      fieldSpan.textContent = isComments ? 'Comments' : 'Work Notes';
+
+      badgesWrap.appendChild(ticketSpan);
+      badgesWrap.appendChild(fieldSpan);
+
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'recover-item-time';
+      const relTime = formatRelativeTime(entry.timestamp);
+      timeSpan.textContent = entry.reason ? `${entry.reason} • ${relTime}` : relTime;
+
+      metaRow.appendChild(badgesWrap);
+      metaRow.appendChild(timeSpan);
+
+      const snippetDiv = document.createElement('div');
+      snippetDiv.className = 'recover-item-snippet';
+      const plainPreview = stripHtmlForPreview(entry.html);
+      snippetDiv.textContent = plainPreview || '[Embedded Image / Table]';
+
+      itemBtn.appendChild(metaRow);
+      itemBtn.appendChild(snippetDiv);
+
+      itemBtn.addEventListener('click', () => {
+        recoverPostEntry(entry);
+      });
+
+      recoverHistoryList.appendChild(itemBtn);
+    });
+  }
+
+  function openRecoverHistoryMenu() {
+    if (!recoverHistoryMenu || postHistory.length === 0) return;
+    renderRecoverHistoryMenu();
+    recoverHistoryMenu.classList.remove('hidden');
+    positionRecoverHistoryMenu();
+    if (btnRecoverHistory) {
+      btnRecoverHistory.classList.add('active');
+      btnRecoverHistory.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  function pushToPostHistory(entry) {
+    if (!entry || !entry.html || isContentEmpty(entry.html)) return;
+    const normalizedHtml = normalizeIncomingHtml(entry.html) || entry.html;
+    if (isContentEmpty(normalizedHtml)) return;
+
+    const cleanTrimmed = normalizedHtml.trim();
+    const tid = entry.ticketId || currentTicketId || '_unassigned';
+    const fld = entry.field || currentTargetField || 'work_notes';
+
+    // Remove existing identical draft for the same ticket & field so it bubbles cleanly to index 0
+    postHistory = postHistory.filter(existing => !(
+      existing &&
+      (existing.ticketId || '_unassigned') === tid &&
+      (existing.field || 'work_notes') === fld &&
+      (existing.html || '').trim() === cleanTrimmed
+    ));
+
+    const record = {
+      id: 'rec_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      ticketId: tid,
+      field: fld,
+      html: normalizedHtml,
+      reason: entry.reason || 'Posted',
+      timestamp: entry.timestamp || Date.now()
+    };
+
+    postHistory.unshift(record);
+    if (postHistory.length > MAX_RECOVER_HISTORY) {
+      postHistory.length = MAX_RECOVER_HISTORY;
+    }
+    lastPost = postHistory[0] || null;
+
+    chrome.storage.local.set({
+      snowcow_post_history: postHistory,
+      psno_last_post: lastPost
+    });
+    updateRecoverButton();
+    if (isRecoverHistoryMenuOpen()) {
+      renderRecoverHistoryMenu();
+    }
+  }
+
   function updateRecoverButton() {
-    if (!btnRecoverPost) return;
-    if (lastPost && lastPost.html && !isContentEmpty(lastPost.html)) {
-      btnRecoverPost.disabled = false;
-      const snippet = lastPost.html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 36);
-      btnRecoverPost.title = `Recover Last Post (${lastPost.ticketId || 'ticket'}): "${snippet}..."`;
-    } else {
-      btnRecoverPost.disabled = true;
-      btnRecoverPost.title = 'Recover Last Post (Disabled: no recent post)';
+    const latest = postHistory[0] || null;
+    lastPost = latest;
+    const hasHistory = Boolean(latest && latest.html && !isContentEmpty(latest.html));
+
+    if (btnRecoverPost) {
+      btnRecoverPost.disabled = !hasHistory;
+      if (hasHistory) {
+        const snippet = stripHtmlForPreview(latest.html).slice(0, 38) || 'Embedded media';
+        const tid = (latest.ticketId && latest.ticketId !== '_unassigned') ? latest.ticketId : 'ticket';
+        btnRecoverPost.title = `Recover Latest (${tid}): "${snippet}${snippet.length >= 38 ? '...' : ''}"`;
+      } else {
+        btnRecoverPost.title = 'Recover Last Post (Disabled: no recent post)';
+      }
+    }
+
+    if (btnRecoverHistory) {
+      btnRecoverHistory.disabled = !hasHistory;
+      btnRecoverHistory.title = hasHistory
+        ? `Browse cached drafts (${postHistory.length} saved)`
+        : 'Recent cached drafts (Disabled: empty)';
+    }
+
+    if (!hasHistory) {
+      closeRecoverHistoryMenu();
     }
   }
 
@@ -361,8 +775,13 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // 2. Escape key cancels active crop first if cropping, else closes open modals
+    // 2. Escape key cancels active crop first if cropping, else closes open menus/modals
     if (e.key === 'Escape') {
+      if (isRecoverHistoryMenuOpen()) {
+        e.preventDefault();
+        closeRecoverHistoryMenu();
+        return;
+      }
       if (activeCropper) {
         e.preventDefault();
         e.stopPropagation();
@@ -432,29 +851,89 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // Recover Last Post button action
+  function normalizeIncomingHtml(html) {
+    if (!html || !html.trim()) return '';
+    return globalThis.SnowcowHtml ? globalThis.SnowcowHtml.normalizeImportedHtml(html) : html;
+  }
+
+  function recoverPostEntry(targetEntry) {
+    if (!targetEntry || !targetEntry.html || isContentEmpty(targetEntry.html)) {
+      showToast('No recent draft available to recover', 'error');
+      return;
+    }
+
+    const normalizedTarget = normalizeIncomingHtml(targetEntry.html);
+
+    // If editor currently holds unsaved content different from the target draft, archive it first
+    if (!isContentEmpty(editor)) {
+      const currentHtml = normalizeIncomingHtml(editor.innerHTML);
+      if (currentHtml && currentHtml.trim() !== normalizedTarget.trim()) {
+        pushToPostHistory({
+          ticketId: currentTicketId,
+          field: currentTargetField,
+          html: currentHtml,
+          reason: 'Saved'
+        });
+      }
+    }
+
+    const draft = getTicketDraft(currentTicketId);
+    draft[currentTargetField] = normalizedTarget;
+    draft.lastUpdated = Date.now();
+    chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
+
+    editor.innerHTML = normalizedTarget || '<p><br></p>';
+    updateStats();
+
+    closeRecoverHistoryMenu();
+    pushToServiceNowImmediate();
+    editor.focus();
+    const tidLabel = (targetEntry.ticketId && targetEntry.ticketId !== '_unassigned') ? targetEntry.ticketId : 'ticket';
+    showToast(`Recovered draft from ${tidLabel}`, 'success');
+  }
+
+  // Recover Last Post button action (1-click latest)
   if (btnRecoverPost) {
     btnRecoverPost.addEventListener('click', () => {
-      if (!lastPost || !lastPost.html || isContentEmpty(lastPost.html)) {
-        showToast('No recent post available to recover', 'error');
-        return;
-      }
-
-      const draft = getTicketDraft(currentTicketId);
-      draft[currentTargetField] = lastPost.html;
-      draft.lastUpdated = Date.now();
-      chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
-
-      isInternalSync = true;
-      editor.innerHTML = lastPost.html;
-      updateStats();
-      setTimeout(() => { isInternalSync = false; }, 80);
-
-      pushToServiceNowDebounced();
-      editor.focus();
-      showToast(`Recovered post from ${lastPost.ticketId || 'ticket'}`, 'success');
+      recoverPostEntry(postHistory[0] || lastPost);
     });
   }
+
+  // Adjacent Downward Caret button action (recent cached drafts menu)
+  if (btnRecoverHistory) {
+    btnRecoverHistory.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (isRecoverHistoryMenuOpen()) {
+        closeRecoverHistoryMenu();
+      } else {
+        openRecoverHistoryMenu();
+      }
+    });
+  }
+
+  if (btnClearRecoverHistory) {
+    btnClearRecoverHistory.addEventListener('click', (e) => {
+      e.stopPropagation();
+      postHistory = [];
+      lastPost = null;
+      chrome.storage.local.remove(['snowcow_post_history', 'psno_last_post']);
+      updateRecoverButton();
+      closeRecoverHistoryMenu();
+      showToast('Cleared cached draft history', 'info');
+    });
+  }
+
+  document.addEventListener('click', (e) => {
+    if (isRecoverHistoryMenuOpen() && recoverSplitGroup && !recoverSplitGroup.contains(e.target)) {
+      closeRecoverHistoryMenu();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (isRecoverHistoryMenuOpen()) {
+      positionRecoverHistoryMenu();
+    }
+  });
 
   function updateSegmentButtons(target) {
     segmentBtns.forEach((b) => {
@@ -488,16 +967,266 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 3. Query ServiceNow for the new field's actual current content on this ticket
     pullFieldFromActiveTab(newTarget, (ticketData) => {
+      let needsForwardPush = false;
       if (ticketData && ticketData.hasContent) {
-        draft[newTarget] = ticketData.html;
+        draft[newTarget] = normalizeIncomingHtml(ticketData.html);
       } else if (lastPost && lastPost.ticketId === currentTicketId && lastPost.field === newTarget && draft[newTarget] === lastPost.html) {
         draft[newTarget] = '';
+      } else if (draft[newTarget]) {
+        draft[newTarget] = normalizeIncomingHtml(draft[newTarget]);
+        if (ticketData && !ticketData.hasContent && draft[newTarget]) {
+          needsForwardPush = true;
+        }
       }
       isInternalSync = true;
       editor.innerHTML = draft[newTarget] || '<p><br></p>';
       updateStats();
-      setTimeout(() => { isInternalSync = false; }, 80);
+      setTimeout(() => {
+        isInternalSync = false;
+        if (needsForwardPush) {
+          pushToServiceNowImmediate();
+        }
+      }, 80);
     });
+  }
+
+  // ==========================================================================
+  // URL Self-Link Auto-Conversion (Discrete Ctrl+Z Undo Step)
+  // ==========================================================================
+
+  const AUTO_URL_GLOBAL_RE = /https?:\/\/[^\s<>"]+/gi;
+  const AUTO_URL_TRAILING_RE = /(https?:\/\/[^\s<>"]+)$/i;
+
+  function trimTrailingUrlPunctuation(rawUrl) {
+    if (!rawUrl) return '';
+    let url = rawUrl;
+    while (url.length > 0) {
+      const last = url[url.length - 1];
+      if (/[.,;:!?]/.test(last)) {
+        url = url.slice(0, -1);
+        continue;
+      }
+      if (last === ')') {
+        const opens = (url.match(/\(/g) || []).length;
+        const closes = (url.match(/\)/g) || []).length;
+        if (closes > opens) {
+          url = url.slice(0, -1);
+          continue;
+        }
+      }
+      if (last === ']') {
+        const opens = (url.match(/\[/g) || []).length;
+        const closes = (url.match(/\]/g) || []).length;
+        if (closes > opens) {
+          url = url.slice(0, -1);
+          continue;
+        }
+      }
+      break;
+    }
+    // Require a non-empty host character after scheme://
+    return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(url) ? url : '';
+  }
+
+  function isInsideExcludedLinkContext(node, rootEl) {
+    if (!node) return true;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (!el || (rootEl && !rootEl.contains(el) && el !== rootEl)) return true;
+    const hit = el.closest('a, code, pre');
+    return Boolean(hit && (!rootEl || rootEl.contains(hit)));
+  }
+
+  function getBlockCaretSnapshot(rootEl) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    if (!rootEl.contains(range.endContainer) && range.endContainer !== rootEl) return null;
+    const startEl = range.endContainer.nodeType === Node.ELEMENT_NODE
+      ? range.endContainer
+      : range.endContainer.parentElement;
+    const blockEl = (startEl && startEl.closest('p, li, h2, h3, h4, blockquote, td, th, div')) || rootEl;
+    const measure = document.createRange();
+    measure.selectNodeContents(blockEl);
+    measure.setEnd(range.endContainer, range.endOffset);
+    return {
+      blockEl,
+      charOffset: measure.toString().length
+    };
+  }
+
+  function restoreBlockCaretSnapshot(snapshot) {
+    if (!snapshot || !snapshot.blockEl || !snapshot.blockEl.isConnected) return;
+    const sel = window.getSelection();
+    if (!sel) return;
+    const walker = document.createTreeWalker(snapshot.blockEl, NodeFilter.SHOW_TEXT, null);
+    let remaining = snapshot.charOffset;
+    let node = walker.nextNode();
+    let lastText = null;
+
+    while (node) {
+      lastText = node;
+      const len = node.nodeValue.length;
+      if (remaining <= len) {
+        const range = document.createRange();
+        const anchorAncestor = node.parentElement && node.parentElement.closest('a');
+        if (remaining === len && anchorAncestor && snapshot.blockEl.contains(anchorAncestor) && anchorAncestor.lastChild === node) {
+          range.setStartAfter(anchorAncestor);
+        } else {
+          range.setStart(node, remaining);
+        }
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        return;
+      }
+      remaining -= len;
+      node = walker.nextNode();
+    }
+
+    const fallback = document.createRange();
+    if (lastText) {
+      const anchorAncestor = lastText.parentElement && lastText.parentElement.closest('a');
+      if (anchorAncestor && snapshot.blockEl.contains(anchorAncestor)) {
+        fallback.setStartAfter(anchorAncestor);
+      } else {
+        fallback.setStart(lastText, lastText.nodeValue.length);
+      }
+    } else {
+      fallback.selectNodeContents(snapshot.blockEl);
+    }
+    fallback.collapse(false);
+    sel.removeAllRanges();
+    sel.addRange(fallback);
+  }
+
+  function syncEditorStateAfterAutoLink() {
+    updateStats();
+    const isEmpty = isContentEmpty(editor);
+    const draft = getTicketDraft(currentTicketId);
+    draft[currentTargetField] = isEmpty ? '' : editor.innerHTML;
+    draft.lastUpdated = Date.now();
+    saveDraftsDebounced();
+    pushToServiceNowDebounced();
+  }
+
+  function scheduleTypedUrlAutoLinkOnSpace() {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const node = range.startContainer;
+    if (!node || node.nodeType !== Node.TEXT_NODE) return;
+    if (isInsideExcludedLinkContext(node, editor)) return;
+
+    const cursorOffset = range.startOffset;
+    if (cursorOffset < 2) return;
+    const beforeSpace = node.nodeValue.slice(0, cursorOffset - 1);
+    const match = beforeSpace.match(AUTO_URL_TRAILING_RE);
+    if (!match) return;
+
+    const rawToken = match[1];
+    const cleanUrl = trimTrailingUrlPunctuation(rawToken);
+    if (!cleanUrl) return;
+
+    const urlStart = beforeSpace.length - rawToken.length;
+    const urlEnd = urlStart + cleanUrl.length;
+
+    // Defer to next macrotask so CreateLink lands as a discrete step on Chromium's UndoStack
+    setTimeout(() => {
+      if (!node.isConnected || isInsideExcludedLinkContext(node, editor)) return;
+      if (node.nodeValue.slice(urlStart, urlEnd) !== cleanUrl) return;
+
+      const caretSnap = getBlockCaretSnapshot(editor);
+      const linkRange = document.createRange();
+      linkRange.setStart(node, urlStart);
+      linkRange.setEnd(node, urlEnd);
+
+      const activeSel = window.getSelection();
+      if (!activeSel) return;
+      activeSel.removeAllRanges();
+      activeSel.addRange(linkRange);
+      document.execCommand('createLink', false, cleanUrl);
+
+      restoreBlockCaretSnapshot(caretSnap);
+      syncEditorStateAfterAutoLink();
+    }, 0);
+  }
+
+  function findLastTextNodeIn(el) {
+    if (!el) return null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    let last = null;
+    let cur = walker.nextNode();
+    while (cur) {
+      if (cur.nodeValue && cur.nodeValue.trim().length > 0) {
+        last = cur;
+      }
+      cur = walker.nextNode();
+    }
+    return last;
+  }
+
+  function scheduleTypedUrlAutoLinkOnEnter(inputType) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+
+    let candidateTextNode = null;
+    if (inputType === 'insertLineBreak') {
+      const container = range.startContainer;
+      if (container.nodeType === Node.ELEMENT_NODE && range.startOffset > 0) {
+        const beforeNode = container.childNodes[range.startOffset - 1];
+        const prev = (beforeNode && beforeNode.nodeName === 'BR') ? beforeNode.previousSibling : beforeNode;
+        if (prev && prev.nodeType === Node.TEXT_NODE) {
+          candidateTextNode = prev;
+        }
+      } else if (container.nodeType === Node.TEXT_NODE && container.previousSibling && container.previousSibling.nodeName === 'BR') {
+        const prev = container.previousSibling.previousSibling;
+        if (prev && prev.nodeType === Node.TEXT_NODE) {
+          candidateTextNode = prev;
+        }
+      }
+    } else {
+      const curEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? range.startContainer
+        : range.startContainer.parentElement;
+      const curBlock = curEl && curEl.closest('p, li, div, h2, h3, h4, blockquote');
+      const prevBlock = (curBlock && editor.contains(curBlock)) ? curBlock.previousElementSibling : null;
+      candidateTextNode = findLastTextNodeIn(prevBlock);
+    }
+
+    if (!candidateTextNode || isInsideExcludedLinkContext(candidateTextNode, editor)) return;
+    const trimmedRight = candidateTextNode.nodeValue.replace(/[\s\u00a0]+$/, '');
+    const match = trimmedRight.match(AUTO_URL_TRAILING_RE);
+    if (!match) return;
+
+    const rawToken = match[1];
+    const cleanUrl = trimTrailingUrlPunctuation(rawToken);
+    if (!cleanUrl) return;
+
+    const urlStart = trimmedRight.length - rawToken.length;
+    const urlEnd = urlStart + cleanUrl.length;
+
+    setTimeout(() => {
+      if (!candidateTextNode.isConnected || isInsideExcludedLinkContext(candidateTextNode, editor)) return;
+      if (candidateTextNode.nodeValue.slice(urlStart, urlEnd) !== cleanUrl) return;
+
+      const activeSel = window.getSelection();
+      if (!activeSel || activeSel.rangeCount === 0) return;
+      const savedCaretRange = activeSel.getRangeAt(0).cloneRange();
+
+      const linkRange = document.createRange();
+      linkRange.setStart(candidateTextNode, urlStart);
+      linkRange.setEnd(candidateTextNode, urlEnd);
+      activeSel.removeAllRanges();
+      activeSel.addRange(linkRange);
+      document.execCommand('createLink', false, cleanUrl);
+
+      if (savedCaretRange.startContainer && savedCaretRange.startContainer.isConnected) {
+        activeSel.removeAllRanges();
+        activeSel.addRange(savedCaretRange);
+      }
+      syncEditorStateAfterAutoLink();
+    }, 0);
   }
 
   // Editor Input & Live Forward-Sync
@@ -507,22 +1236,34 @@ document.addEventListener('DOMContentLoaded', () => {
       document.execCommand('formatBlock', false, 'p');
     }
 
-    // 2. Markdown list auto-conversion on space (* or 1.)
+    // 2. Markdown list auto-conversion & typed URL auto-link on space
     if (e.inputType === 'insertText' && (e.data === ' ' || e.data === '\u00a0')) {
+      let convertedToList = false;
       const selection = window.getSelection();
       if (selection && selection.rangeCount > 0) {
         const range = selection.getRangeAt(0);
-        const text = range.startContainer.textContent.substring(0, range.startOffset);
-        if (text.endsWith('1.')) {
-          document.execCommand('insertOrderedList', false, null);
-          const parent = range.startContainer.parentNode;
-          if (parent) parent.innerHTML = parent.innerHTML.replace('1.&nbsp;', '').replace('1. ', '');
-        } else if (text.endsWith('*') || text.endsWith('-')) {
-          document.execCommand('insertUnorderedList', false, null);
-          const parent = range.startContainer.parentNode;
-          if (parent) parent.innerHTML = parent.innerHTML.replace(/(\*|-)(&nbsp;| )/, '');
+        const node = range.startContainer;
+        if (node && node.nodeType === Node.TEXT_NODE) {
+          const blockParent = node.parentElement ? node.parentElement.closest('p, div') : null;
+          if (blockParent && blockParent.firstChild === node) {
+            const beforeCursor = node.textContent.substring(0, range.startOffset);
+            if (/^\s*1\.[\s\u00a0]$/.test(beforeCursor)) {
+              node.textContent = node.textContent.substring(range.startOffset);
+              document.execCommand('insertOrderedList', false, null);
+              convertedToList = true;
+            } else if (/^\s*([*-])[\s\u00a0]$/.test(beforeCursor)) {
+              node.textContent = node.textContent.substring(range.startOffset);
+              document.execCommand('insertUnorderedList', false, null);
+              convertedToList = true;
+            }
+          }
         }
       }
+      if (!convertedToList) {
+        scheduleTypedUrlAutoLinkOnSpace();
+      }
+    } else if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') {
+      scheduleTypedUrlAutoLinkOnEnter(e.inputType);
     }
 
     updateStats();
@@ -545,25 +1286,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Real-time live forward sync (pSNo -> ServiceNow textarea) with Nuanced Sanitization & Ticket Safety Lock
   let pushTimeout = null;
+
+  function pushToServiceNowImmediate() {
+    clearTimeout(pushTimeout);
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const targetTab = tabs && (tabs.find(t => t.url && t.url.includes('service-now.com')) || tabs[0]);
+      if (!targetTab || !targetTab.id) return;
+
+      const exportRes = isContentEmpty(editor)
+        ? { html: '', healed: false, diff: null }
+        : globalThis.SnowcowHtml.sanitizeAndBalanceExportHtml(editor.innerHTML);
+
+      chrome.tabs.sendMessage(targetTab.id, {
+        action: 'SYNC_FIELD_VALUE',
+        expectedTicketId: currentTicketId,
+        targetField: currentTargetField,
+        html: exportRes.html,
+        healedDiff: exportRes.diff,
+        expandCode: isExpandCodeEnabled
+      }, () => {});
+    });
+  }
+
   function pushToServiceNowDebounced() {
     if (isInternalSync) return;
     clearTimeout(pushTimeout);
-    pushTimeout = setTimeout(() => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const targetTab = tabs && (tabs.find(t => t.url && t.url.includes('service-now.com')) || tabs[0]);
-        if (!targetTab || !targetTab.id) return;
-
-        const htmlToSend = isContentEmpty(editor) ? '' : sanitizeOutputHtml(editor.innerHTML);
-
-        chrome.tabs.sendMessage(targetTab.id, {
-          action: 'SYNC_FIELD_VALUE',
-          expectedTicketId: currentTicketId,
-          targetField: currentTargetField,
-          html: htmlToSend,
-          expandCode: isExpandCodeEnabled
-        }, () => {});
-      });
-    }, 250);
+    pushTimeout = setTimeout(pushToServiceNowImmediate, 250);
   }
 
   // Pull a single field from ServiceNow
@@ -602,7 +1350,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
           if (response.workNotes) {
             if (response.workNotes.hasContent) {
-              draft.work_notes = response.workNotes.html;
+              draft.work_notes = normalizeIncomingHtml(response.workNotes.html);
               updated = true;
             } else if (lastPost && lastPost.ticketId === resTicket && lastPost.field === 'work_notes' && draft.work_notes === lastPost.html) {
               draft.work_notes = '';
@@ -611,7 +1359,7 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           if (response.comments) {
             if (response.comments.hasContent) {
-              draft.comments = response.comments.html;
+              draft.comments = normalizeIncomingHtml(response.comments.html);
               updated = true;
             } else if (lastPost && lastPost.ticketId === resTicket && lastPost.field === 'comments' && draft.comments === lastPost.html) {
               draft.comments = '';
@@ -651,8 +1399,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }, (response) => {
           if (response && response.success) {
             const draft = getTicketDraft(currentTicketId);
-            draft.work_notes = response.workNotes ? response.workNotes.html : '';
-            draft.comments = response.comments ? response.comments.html : '';
+            draft.work_notes = response.workNotes ? normalizeIncomingHtml(response.workNotes.html) : '';
+            draft.comments = response.comments ? normalizeIncomingHtml(response.comments.html) : '';
             draft.lastUpdated = Date.now();
             chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
 
@@ -678,7 +1426,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
 
-        const sourceVal = editor.innerHTML;
+        const sourceVal = isContentEmpty(editor) ? '' : sanitizeOutputHtml(editor.innerHTML);
         chrome.tabs.sendMessage(targetTab.id, {
           action: 'COPY_FIELD',
           expectedTicketId: currentTicketId,
@@ -688,7 +1436,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, (response) => {
           if (response && response.success) {
             const draft = getTicketDraft(currentTicketId);
-            draft.comments = response.comments ? response.comments.html : sourceVal;
+            draft.comments = response.comments ? normalizeIncomingHtml(response.comments.html) : normalizeIncomingHtml(sourceVal);
             draft.lastUpdated = Date.now();
             chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
 
@@ -715,7 +1463,7 @@ document.addEventListener('DOMContentLoaded', () => {
           return;
         }
 
-        const sourceVal = editor.innerHTML;
+        const sourceVal = isContentEmpty(editor) ? '' : sanitizeOutputHtml(editor.innerHTML);
         chrome.tabs.sendMessage(targetTab.id, {
           action: 'COPY_FIELD',
           expectedTicketId: currentTicketId,
@@ -725,7 +1473,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }, (response) => {
           if (response && response.success) {
             const draft = getTicketDraft(currentTicketId);
-            draft.work_notes = response.workNotes ? response.workNotes.html : sourceVal;
+            draft.work_notes = response.workNotes ? normalizeIncomingHtml(response.workNotes.html) : normalizeIncomingHtml(sourceVal);
             draft.lastUpdated = Date.now();
             chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
 
@@ -750,6 +1498,107 @@ document.addEventListener('DOMContentLoaded', () => {
     statChars.textContent = `${chars} char${chars === 1 ? '' : 's'}`;
   }
 
+  // Inline <code> & <pre> Block Helpers
+  function escapeHtmlForExec(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function findActiveBlockTagInContainer(container, tagName) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    const node = sel.anchorNode;
+    if (!node) return null;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (!el || !container.contains(el)) return null;
+    const hit = el.closest(tagName);
+    return (hit && container.contains(hit)) ? hit : null;
+  }
+
+  function toggleInlineCodeInContainer(container) {
+    if (!container) return;
+    container.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!container.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== container) return;
+
+    const anchorEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer
+      : range.startContainer.parentElement;
+    const existingCode = anchorEl && anchorEl.closest('code');
+    if (existingCode && container.contains(existingCode) && !existingCode.closest('pre')) {
+      const unwrapRange = document.createRange();
+      unwrapRange.selectNode(existingCode);
+      sel.removeAllRanges();
+      sel.addRange(unwrapRange);
+      document.execCommand('insertText', false, existingCode.textContent || '');
+      return;
+    }
+
+    if (range.collapsed) {
+      document.execCommand('insertHTML', false, '<code>&#8203;</code>');
+    } else {
+      const selectedText = range.toString();
+      document.execCommand('insertHTML', false, `<code>${escapeHtmlForExec(selectedText)}</code>`);
+    }
+  }
+
+  function bindPreBlockEnterBehavior(container, onAfterMutate) {
+    if (!container) return;
+    container.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const preEl = findActiveBlockTagInContainer(container, 'pre');
+      if (!preEl) return;
+
+      e.preventDefault();
+      if (e.shiftKey) {
+        // Shift+Enter exits <pre> cleanly into a fresh <p> below
+        const nextP = document.createElement('p');
+        nextP.innerHTML = '<br>';
+        preEl.insertAdjacentElement('afterend', nextP);
+        const range = document.createRange();
+        range.setStart(nextP, 0);
+        range.collapse(true);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } else {
+        // Plain Enter inserts a line break inside the existing <pre> block
+        document.execCommand('insertLineBreak', false, null);
+      }
+      if (typeof onAfterMutate === 'function') onAfterMutate();
+    });
+  }
+
+  bindPreBlockEnterBehavior(editor, () => {
+    updateStats();
+    const draft = getTicketDraft(currentTicketId);
+    draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
+    draft.lastUpdated = Date.now();
+    saveDraftsDebounced();
+    pushToServiceNowDebounced();
+  });
+
+  if (btnInlineCode) {
+    btnInlineCode.addEventListener('click', (e) => {
+      e.preventDefault();
+      toggleInlineCodeInContainer(editor);
+      editor.focus();
+      updateStats();
+      const draft = getTicketDraft(currentTicketId);
+      draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
+      draft.lastUpdated = Date.now();
+      saveDraftsDebounced();
+      pushToServiceNowDebounced();
+    });
+  }
+
   // Toolbar Commands
   document.querySelectorAll('.tool-btn[data-command]').forEach((button) => {
     button.addEventListener('click', (e) => {
@@ -763,7 +1612,11 @@ document.addEventListener('DOMContentLoaded', () => {
           document.execCommand(command, false, url);
         }
       } else if (command === 'formatBlock' && val) {
-        document.execCommand(command, false, `<${val}>`);
+        if ((val === 'pre' || val === 'blockquote') && findActiveBlockTagInContainer(editor, val)) {
+          document.execCommand(command, false, '<p>');
+        } else {
+          document.execCommand(command, false, `<${val}>`);
+        }
       } else if (command === 'insertHorizontalRule') {
         document.execCommand('insertHorizontalRule', false, null);
       } else {
@@ -1009,9 +1862,16 @@ document.addEventListener('DOMContentLoaded', () => {
         reader.onload = (ev) => {
           const img = new Image();
           img.onload = () => {
-            const maxDim = typeof appSettings.defaultMaxDimension === 'number' ? appSettings.defaultMaxDimension : 1200;
-            const maxW = maxDim === 0 ? img.naturalWidth : Math.min(maxDim, img.naturalWidth);
+            const configuredMaxDim = typeof appSettings.defaultMaxDimension === 'number'
+              ? appSettings.defaultMaxDimension
+              : 1200;
+            const maxW = configuredMaxDim === 0
+              ? img.naturalWidth
+              : Math.min(configuredMaxDim, img.naturalWidth);
             const targetH = Math.max(1, Math.round((maxW / img.naturalWidth) * img.naturalHeight));
+            const quality = (typeof appSettings.defaultCompressionQuality === 'number' && appSettings.defaultCompressionQuality > 0)
+              ? (appSettings.defaultCompressionQuality > 1 ? appSettings.defaultCompressionQuality / 100 : appSettings.defaultCompressionQuality)
+              : 0.80;
             const canvas = document.createElement('canvas');
             canvas.width = maxW;
             canvas.height = targetH;
@@ -1019,12 +1879,9 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, 0, 0, maxW, targetH);
-            const qual = typeof appSettings.defaultCompressionQuality === 'number'
-              ? (appSettings.defaultCompressionQuality > 1 ? appSettings.defaultCompressionQuality / 100 : appSettings.defaultCompressionQuality)
-              : 0.80;
-            let webpUrl = canvas.toDataURL('image/webp', qual);
+            let webpUrl = canvas.toDataURL('image/webp', quality);
             if (!webpUrl || !webpUrl.startsWith('data:image/webp')) {
-              webpUrl = canvas.toDataURL('image/jpeg', qual);
+              webpUrl = canvas.toDataURL('image/jpeg', quality);
             }
 
             const cleanImg = document.createElement('img');
@@ -1076,6 +1933,109 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
     }
+
+    // Non-image paste: allow native paste to complete first (Undo step 1), then auto-convert
+    // newly pasted bare http(s) URLs to self-links in a discrete Undo step (Undo step 2).
+    const clipboardText = (e.clipboardData || window.clipboardData)?.getData('text/plain') || '';
+    if (!/https?:\/\//i.test(clipboardText)) return;
+
+    const selBefore = window.getSelection();
+    if (selBefore && selBefore.rangeCount > 0 && isInsideExcludedLinkContext(selBefore.anchorNode, editor)) {
+      return;
+    }
+
+    const prePasteTextMap = new Map();
+    const preWalker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+    let existingNode = preWalker.nextNode();
+    while (existingNode) {
+      prePasteTextMap.set(existingNode, existingNode.nodeValue);
+      existingNode = preWalker.nextNode();
+    }
+
+    setTimeout(() => {
+      const caretSnap = getBlockCaretSnapshot(editor);
+      const targets = [];
+
+      const postWalker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+      let tNode = postWalker.nextNode();
+      while (tNode) {
+        if (!isInsideExcludedLinkContext(tNode, editor)) {
+          const val = tNode.nodeValue || '';
+          if (/https?:\/\//i.test(val)) {
+            let scanMin = 0;
+            let scanMax = val.length;
+            if (prePasteTextMap.has(tNode)) {
+              const oldVal = prePasteTextMap.get(tNode);
+              if (oldVal === val) {
+                tNode = postWalker.nextNode();
+                continue;
+              }
+              let prefix = 0;
+              const maxPrefix = Math.min(oldVal.length, val.length);
+              while (prefix < maxPrefix && oldVal[prefix] === val[prefix]) prefix++;
+              let suffix = 0;
+              while (
+                suffix < (oldVal.length - prefix) &&
+                suffix < (val.length - prefix) &&
+                oldVal[oldVal.length - 1 - suffix] === val[val.length - 1 - suffix]
+              ) {
+                suffix++;
+              }
+              scanMin = prefix;
+              scanMax = val.length - suffix;
+            }
+
+            if (scanMax > scanMin) {
+              AUTO_URL_GLOBAL_RE.lastIndex = 0;
+              let m;
+              const nodeMatches = [];
+              while ((m = AUTO_URL_GLOBAL_RE.exec(val)) !== null) {
+                const rawMatch = m[0];
+                const mStart = m.index;
+                const mEnd = mStart + rawMatch.length;
+                if (mEnd <= scanMin || mStart >= scanMax) continue;
+                const cleanUrl = trimTrailingUrlPunctuation(rawMatch);
+                if (cleanUrl) {
+                  nodeMatches.push({
+                    start: mStart,
+                    end: mStart + cleanUrl.length,
+                    url: cleanUrl
+                  });
+                }
+              }
+              if (nodeMatches.length > 0) {
+                targets.push({ node: tNode, matches: nodeMatches });
+              }
+            }
+          }
+        }
+        tNode = postWalker.nextNode();
+      }
+
+      if (targets.length === 0) return;
+
+      const activeSel = window.getSelection();
+      if (!activeSel) return;
+
+      // Convert in reverse order per text node so earlier character offsets remain valid
+      for (let i = targets.length - 1; i >= 0; i--) {
+        const { node, matches } = targets[i];
+        for (let j = matches.length - 1; j >= 0; j--) {
+          if (!node.isConnected) break;
+          const { start, end, url } = matches[j];
+          if (node.nodeValue.slice(start, end) !== url) continue;
+          const linkRange = document.createRange();
+          linkRange.setStart(node, start);
+          linkRange.setEnd(node, end);
+          activeSel.removeAllRanges();
+          activeSel.addRange(linkRange);
+          document.execCommand('createLink', false, url);
+        }
+      }
+
+      restoreBlockCaretSnapshot(caretSnap);
+      syncEditorStateAfterAutoLink();
+    }, 0);
   });
 
   // Open modal button
@@ -1154,11 +2114,11 @@ document.addEventListener('DOMContentLoaded', () => {
         sliderWidth.value = maxDim === 0 ? img.naturalWidth : Math.min(maxDim, img.naturalWidth);
       }
       if (sliderQuality && appSettings.defaultCompressionQuality) {
-        const qualPct = appSettings.defaultCompressionQuality <= 1
+        const qPct = appSettings.defaultCompressionQuality <= 1
           ? Math.round(appSettings.defaultCompressionQuality * 100)
           : Math.round(appSettings.defaultCompressionQuality);
-        sliderQuality.value = qualPct;
-        if (labelQualityVal) labelQualityVal.textContent = qualPct + '%';
+        sliderQuality.value = qPct;
+        if (labelQualityVal) labelQualityVal.textContent = qPct + '%';
       }
       if (inputImageAlt && !inputImageAlt.value.trim() && sourceTitle) {
         inputImageAlt.value = sourceTitle.replace(/\.[^/.]+$/, "");
@@ -1751,11 +2711,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (catCountCustom) catCountCustom.textContent = custom;
   }
 
-  function saveTemplatesToStorage() {
-    chrome.storage.local.set({ snowcow_templates: userTemplates });
+  function saveTemplatesToStorage({ skipFolderSync = false } = {}) {
+    chrome.storage.local.set({
+      snowcow_templates: userTemplates,
+      snowcow_template_tombstones: templateTombstones
+    });
     try {
       chrome.storage.sync.set({ snowcow_templates: userTemplates }).catch(() => {});
     } catch (e) {}
+    if (!skipFolderSync && syncDirectoryHandle) {
+      syncTemplatesTwoWayWithFolder({ silent: true });
+    }
     updateTemplateCounts();
     renderTemplatesList();
   }
@@ -1777,6 +2743,11 @@ document.addEventListener('DOMContentLoaded', () => {
     templateCatPills.forEach(p => p.classList.toggle('active', p.dataset.cat === 'all'));
     updateTemplateCounts();
     renderTemplatesList();
+
+    // Pull any fresh changes from connected OneDrive / shared folder in background
+    if (syncDirectoryHandle) {
+      syncTemplatesTwoWayWithFolder({ silent: true });
+    }
   }
 
   function closeTemplatesModal() {
@@ -1923,6 +2894,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (btnDelete) {
         btnDelete.addEventListener('click', () => {
           if (confirm(`Delete template "${tmpl.title}"?`)) {
+            templateTombstones[tmpl.id] = Date.now();
             userTemplates = userTemplates.filter(t => t.id !== tmpl.id);
             saveTemplatesToStorage();
             showToast(`Template "${tmpl.title}" deleted`, 'info');
@@ -1936,9 +2908,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function insertTemplateContent(contentHtml, mode = 'replace') {
     if (!contentHtml) return;
+    const normalizedHtml = normalizeIncomingHtml(contentHtml) || contentHtml;
 
     if (mode === 'replace') {
-      editor.innerHTML = contentHtml;
+      if (!isContentEmpty(editor)) {
+        const prevHtml = normalizeIncomingHtml(editor.innerHTML);
+        if (prevHtml && prevHtml.trim() !== normalizedHtml.trim()) {
+          pushToPostHistory({
+            ticketId: currentTicketId,
+            field: currentTargetField,
+            html: prevHtml,
+            reason: 'Replaced'
+          });
+        }
+      }
+      editor.innerHTML = normalizedHtml;
     } else {
       // Caret insertion
       editor.focus();
@@ -1951,7 +2935,7 @@ document.addEventListener('DOMContentLoaded', () => {
           savedEditorRangeForTemplate.deleteContents();
 
           const tempDiv = document.createElement('div');
-          tempDiv.innerHTML = contentHtml;
+          tempDiv.innerHTML = normalizedHtml;
           const frag = document.createDocumentFragment();
           let lastNode = null;
           while (tempDiv.firstChild) {
@@ -1976,7 +2960,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!inserted) {
         // Fallback: append
         const tempDiv = document.createElement('div');
-        tempDiv.innerHTML = contentHtml;
+        tempDiv.innerHTML = normalizedHtml;
         while (tempDiv.firstChild) {
           editor.appendChild(tempDiv.firstChild);
         }
@@ -2047,6 +3031,17 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  bindPreBlockEnterBehavior(editorTemplateContent, null);
+
+  if (btnTmplInlineCode) {
+    btnTmplInlineCode.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!editorTemplateContent) return;
+      toggleInlineCodeInContainer(editorTemplateContent);
+      editorTemplateContent.focus();
+    });
+  }
+
   // Template Toolbar formatting buttons
   document.querySelectorAll('.tmpl-tool-btn[data-tmpl-cmd]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -2059,7 +3054,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const url = prompt('Enter link URL (https://...):');
         if (url) document.execCommand(cmd, false, url);
       } else if (cmd === 'formatBlock' && val) {
-        document.execCommand(cmd, false, `<${val}>`);
+        if ((val === 'pre' || val === 'blockquote') && findActiveBlockTagInContainer(editorTemplateContent, val)) {
+          document.execCommand(cmd, false, '<p>');
+        } else {
+          document.execCommand(cmd, false, `<${val}>`);
+        }
       } else {
         document.execCommand(cmd, false, val);
       }
@@ -2102,6 +3101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Update existing
         const idx = userTemplates.findIndex(t => t.id === editingTemplateId);
         if (idx !== -1) {
+          delete templateTombstones[editingTemplateId];
           userTemplates[idx] = {
             ...userTemplates[idx],
             title,
@@ -2114,8 +3114,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } else {
         // Create new
+        const newId = 'tmpl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
+        delete templateTombstones[newId];
         const newTemplate = {
-          id: 'tmpl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+          id: newId,
           title,
           category,
           customTag,
@@ -2197,11 +3199,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const reader = new FileReader();
       reader.onload = (ev) => {
         try {
-          const imported = JSON.parse(ev.target.result);
-          if (!Array.isArray(imported)) {
-            throw new Error('Root JSON must be an array of templates');
-          }
-          const validTemplates = imported.filter(t => t && t.title && t.content);
+          const payload = SnowcowSync.parseTemplateSyncPayload(ev.target.result);
+          const validTemplates = payload.templates.filter(t => t && t.title && t.content);
           if (validTemplates.length === 0) {
             showToast('No valid templates found in the JSON file', 'warning');
             return;
@@ -2212,6 +3211,7 @@ document.addEventListener('DOMContentLoaded', () => {
           validTemplates.forEach(item => {
             const existingIdx = userTemplates.findIndex(t => t.id === item.id);
             if (existingIdx !== -1) {
+              delete templateTombstones[item.id];
               userTemplates[existingIdx] = {
                 ...userTemplates[existingIdx],
                 ...item,
@@ -2219,8 +3219,10 @@ document.addEventListener('DOMContentLoaded', () => {
               };
               updated++;
             } else {
+              const newId = item.id || ('tmpl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5));
+              delete templateTombstones[newId];
               userTemplates.push({
-                id: item.id || ('tmpl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
+                id: newId,
                 title: item.title,
                 category: item.category || 'custom',
                 customTag: item.customTag || '',
@@ -2244,191 +3246,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // --- Nuanced Semantic Ruleset Ported from Original pSNo 2.0 ---
-  function semanticCleanup(container) {
-    // 1. MS Word & Inline CSS Pre-processor: convert styled spans/divs into semantic tags
-    container.querySelectorAll('*').forEach(el => {
-      if (el.style) {
-        const fontWeight = el.style.fontWeight || '';
-        const fontStyle = el.style.fontStyle || '';
-        const textDec = el.style.textDecoration || '';
-
-        if (fontWeight === 'bold' || fontWeight === 'bolder' || parseInt(fontWeight) >= 700) {
-          if (el.tagName !== 'B' && el.tagName !== 'STRONG' && !/^H[1-6]$/.test(el.tagName)) {
-            el.innerHTML = `<b>${el.innerHTML}</b>`;
-          }
-        }
-        if (fontStyle === 'italic' || fontStyle === 'oblique') {
-          if (el.tagName !== 'I' && el.tagName !== 'EM') {
-            el.innerHTML = `<i>${el.innerHTML}</i>`;
-          }
-        }
-        if (textDec.includes('underline')) {
-          if (el.tagName !== 'U') {
-            el.innerHTML = `<u>${el.innerHTML}</u>`;
-          }
-        }
-
-        if (el.style.fontSize && !/^H[1-6]$/.test(el.tagName)) {
-          let sizePx = parseFloat(el.style.fontSize);
-          if (el.style.fontSize.includes('pt')) sizePx *= 1.333;
-          if (el.style.fontSize.includes('em') || el.style.fontSize.includes('rem')) sizePx *= 16;
-
-          if (sizePx >= 24) {
-            el.innerHTML = `<h3>${el.innerHTML}</h3>`;
-          } else if (sizePx >= 18) {
-            el.innerHTML = `<h4>${el.innerHTML}</h4>`;
-          }
-        }
-      }
-    });
-
-    // 2. Whitelist of permitted tags
-    const allowedTags = [
-      'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-      'b', 'i', 'u', 'strong', 'em', 'strike', 's',
-      'ul', 'ol', 'li', 'a', 'br', 'hr',
-      'table', 'thead', 'tbody', 'tr', 'th', 'td', 'img', 'blockquote'
-    ];
-
-    const traverseAndClean = (node) => {
-      for (let i = node.childNodes.length - 1; i >= 0; i--) {
-        const child = node.childNodes[i];
-
-        // Nuke comments
-        if (child.nodeType === Node.COMMENT_NODE) {
-          child.remove();
-          continue;
-        }
-
-        if (child.nodeType === Node.ELEMENT_NODE) {
-          const tagName = child.tagName.toLowerCase();
-
-          // Nuke MS Word namespaces and unwanted tags
-          if (tagName.includes(':') || ['style', 'xml', 'meta', 'link', 'script', 'title'].includes(tagName)) {
-            child.remove();
-            continue;
-          }
-
-          traverseAndClean(child);
-
-          // Strip all attributes except src, href, target, alt
-          for (let j = child.attributes.length - 1; j >= 0; j--) {
-            const attr = child.attributes[j];
-            if (!['src', 'href', 'target', 'alt'].includes(attr.name.toLowerCase())) {
-              child.removeAttribute(attr.name);
-            }
-          }
-
-          if (!allowedTags.includes(tagName)) {
-            child.replaceWith(...child.childNodes);
-          }
-        }
-      }
-    };
-
-    traverseAndClean(container);
-
-    const replaceTag = (element, newTagName) => {
-      if (!element || !element.parentNode) return null;
-      const newElement = document.createElement(newTagName);
-      newElement.innerHTML = element.innerHTML;
-      element.parentNode.replaceChild(newElement, element);
-      return newElement;
-    };
-
-    // Promote headers nested in <p>
-    const headers = container.querySelectorAll('p > h1, p > h2, p > h3, p > h4, p > h5, p > h6');
-    headers.forEach(header => {
-      const parent = header.parentNode;
-      if (parent.nodeName === 'P' && parent.childNodes.length === 1) {
-        parent.replaceWith(header);
-      }
-    });
-
-    // Force target="_blank" on links
-    container.querySelectorAll('a').forEach(link => link.setAttribute('target', '_blank'));
-
-    // Convert all divs into paragraphs
-    container.querySelectorAll('div').forEach(el => {
-      replaceTag(el, 'p');
-    });
-
-    // Auto-convert markdown bullet / ordered lines in paragraphs
-    let children = Array.from(container.children);
-    let currentList = null;
-    let listType = null;
-    for (let i = 0; i < children.length; i++) {
-      const el = children[i];
-      if (!el || ['UL', 'OL'].includes(el.tagName)) {
-        currentList = null;
-        continue;
-      }
-      const text = el.textContent.trim();
-      const isUnordered = /^\s*([*•-])\s+/.exec(text);
-      const isOrdered = /^\s*(\d+\.|[a-z][.)])\s+/.exec(text);
-      if (['P', 'DIV'].includes(el.tagName) && (isUnordered || isOrdered)) {
-        const marker = isUnordered ? isUnordered[0] : isOrdered[0];
-        const newType = isUnordered ? 'ul' : 'ol';
-        if (!currentList || listType !== newType) {
-          currentList = document.createElement(newType);
-          listType = newType;
-          container.insertBefore(currentList, el);
-        }
-        const listItem = document.createElement('li');
-        el.innerHTML = el.innerHTML.trim().replace(new RegExp('^' + marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), '').trim();
-        listItem.innerHTML = el.innerHTML;
-        currentList.appendChild(listItem);
-        el.remove();
-      } else {
-        currentList = null;
-      }
-    }
-
-    // Wrap any loose root text or inline nodes into <p>
-    const rootChildren = Array.from(container.childNodes);
-    let currentP = null;
-    rootChildren.forEach(child => {
-      const isBlock = child.nodeType === Node.ELEMENT_NODE &&
-        /^(P|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TR|TH|TD|BLOCKQUOTE|HR|PRE)$/i.test(child.tagName);
-      if (isBlock) {
-        currentP = null;
-      } else {
-        if (!currentP) {
-          currentP = document.createElement('p');
-          child.parentNode.insertBefore(currentP, child);
-        }
-        currentP.appendChild(child);
-      }
-    });
-
-    // Preserve empty paragraphs with &nbsp; so ServiceNow does not collapse them
-    container.querySelectorAll('p').forEach(el => {
-      const hasText = el.textContent.trim().length > 0;
-      const hasMedia = el.querySelector('img, iframe, canvas, svg, hr');
-      if (!hasText && !hasMedia && el.parentNode) {
-        el.innerHTML = '&nbsp;';
-      }
-    });
-  }
-
+  // --- Hardened DOMParser Sanitization & Structural Balancing (delegated to SnowcowHtml) ---
   function sanitizeOutputHtml(rawHtml) {
     if (!rawHtml || !rawHtml.trim()) return '';
     if (isContentEmpty(rawHtml)) return '';
-    const temp = document.createElement('div');
-    temp.innerHTML = rawHtml;
-    semanticCleanup(temp);
-    if (isContentEmpty(temp)) return '';
-    return temp.innerHTML;
+    return globalThis.SnowcowHtml.sanitizeOutputHtml(rawHtml);
   }
 
-  // Clean Styles (strips messy inline styles & Word artifacts while preserving semantic HTML)
+  // Clean Styles (strips messy inline styles & Word artifacts while preserving balanced semantic HTML)
   btnCleanStyles.addEventListener('click', () => {
-    semanticCleanup(editor);
+    editor.innerHTML = globalThis.SnowcowHtml.cleanHtmlForEditor(editor.innerHTML);
     updateStats();
 
     const draft = getTicketDraft(currentTicketId);
-    draft[currentTargetField] = editor.innerHTML;
+    draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
     draft.lastUpdated = Date.now();
     chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
     pushToServiceNowDebounced();
@@ -2437,7 +3268,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Clear Editor
   btnClear.addEventListener('click', () => {
-    if (isContentEmpty(editor) || confirm('Clear the current editor text?')) {
+    const wasEmpty = isContentEmpty(editor);
+    if (wasEmpty || confirm('Clear the current editor text?')) {
+      if (!wasEmpty) {
+        pushToPostHistory({
+          ticketId: currentTicketId,
+          field: currentTargetField,
+          html: editor.innerHTML,
+          reason: 'Cleared'
+        });
+      }
       editor.innerHTML = '<p><br></p>';
       updateStats();
 
@@ -2518,6 +3358,10 @@ document.addEventListener('DOMContentLoaded', () => {
     currentTargetField = newDraft.activeField || 'work_notes';
     updateSegmentButtons(currentTargetField);
 
+    if (newDraft[currentTargetField]) {
+      newDraft[currentTargetField] = normalizeIncomingHtml(newDraft[currentTargetField]);
+    }
+
     isInternalSync = true;
     editor.innerHTML = newDraft[currentTargetField] || '<p><br></p>';
     updateStats();
@@ -2554,7 +3398,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (message.workNotes) {
         if (message.workNotes.hasContent) {
-          draft.work_notes = message.workNotes.html;
+          draft.work_notes = normalizeIncomingHtml(message.workNotes.html);
           updated = true;
         } else if (lastPost && lastPost.ticketId === tid && lastPost.field === 'work_notes' && draft.work_notes === lastPost.html) {
           draft.work_notes = '';
@@ -2563,7 +3407,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (message.comments) {
         if (message.comments.hasContent) {
-          draft.comments = message.comments.html;
+          draft.comments = normalizeIncomingHtml(message.comments.html);
           updated = true;
         } else if (lastPost && lastPost.ticketId === tid && lastPost.field === 'comments' && draft.comments === lastPost.html) {
           draft.comments = '';
@@ -2590,16 +3434,15 @@ document.addEventListener('DOMContentLoaded', () => {
       const tid = message.ticketId || currentTicketId;
       const draft = getTicketDraft(tid);
 
-      // Save previous content as lastPost for recovery
+      // Save previous content into rolling multi-post recovery buffer
       if (message.previousHtml && !isContentEmpty(message.previousHtml)) {
-        lastPost = {
+        pushToPostHistory({
           ticketId: tid,
           field: message.field,
           html: message.previousHtml,
+          reason: message.isPost ? 'Posted' : 'Cleared',
           timestamp: Date.now()
-        };
-        chrome.storage.local.set({ psno_last_post: lastPost });
-        updateRecoverButton();
+        });
       }
 
       // Clear draft for this field
@@ -2629,7 +3472,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (message.action === 'SN_FIELD_INPUT') {
       const tid = message.ticketId || currentTicketId;
       const draft = getTicketDraft(tid);
-      const incomingHtml = (message.html && !isContentEmpty(message.html)) ? message.html : '';
+      const incomingHtml = (message.html && !isContentEmpty(message.html))
+        ? normalizeIncomingHtml(message.html)
+        : '';
       draft[message.field] = incomingHtml;
       draft.lastUpdated = Date.now();
       chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
@@ -2695,12 +3540,82 @@ document.addEventListener('DOMContentLoaded', () => {
     tabBtnGuide.addEventListener('click', () => switchSettingsTab('guide'));
   }
 
-  // Local Folder Sync logic
-  function updateSyncFolderUI(folderName) {
+  // Local Folder Sync logic (with IndexedDB FileSystemDirectoryHandle persistence + auto-mirroring)
+  const SYNC_IDB_NAME = 'snowcow_fs_handles';
+  const SYNC_IDB_STORE = 'handles';
+  const SYNC_IDB_KEY = 'template_sync_dir';
+
+  function openSyncHandleDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = indexedDB.open(SYNC_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SYNC_IDB_STORE)) {
+          db.createObjectStore(SYNC_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function saveSyncHandleToIdb(handle) {
+    try {
+      const db = await openSyncHandleDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(SYNC_IDB_STORE, 'readwrite');
+        tx.objectStore(SYNC_IDB_STORE).put(handle, SYNC_IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (err) {
+      console.warn('[Snowcow] Could not persist sync folder handle to IndexedDB:', err);
+    }
+  }
+
+  async function loadSyncHandleFromIdb() {
+    try {
+      const db = await openSyncHandleDb();
+      const handle = await new Promise((resolve, reject) => {
+        const tx = db.transaction(SYNC_IDB_STORE, 'readonly');
+        const getReq = tx.objectStore(SYNC_IDB_STORE).get(SYNC_IDB_KEY);
+        getReq.onsuccess = () => resolve(getReq.result || null);
+        getReq.onerror = () => reject(getReq.error);
+      });
+      db.close();
+      return handle;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  async function clearSyncHandleFromIdb() {
+    try {
+      const db = await openSyncHandleDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(SYNC_IDB_STORE, 'readwrite');
+        tx.objectStore(SYNC_IDB_STORE).delete(SYNC_IDB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch (err) {}
+  }
+
+  function updateSyncFolderUI(folderName, permissionPending = false) {
     if (!syncFolderStatus) return;
     if (folderName) {
-      syncFolderStatus.textContent = `Connected: ${folderName}`;
-      syncFolderStatus.className = 'sync-status-badge connected';
+      syncFolderStatus.textContent = permissionPending
+        ? `Paused (Click Sync Now): ${folderName}`
+        : `Connected: ${folderName}`;
+      syncFolderStatus.className = permissionPending
+        ? 'sync-status-badge disconnected'
+        : 'sync-status-badge connected';
       if (btnSyncFolderNow) btnSyncFolderNow.classList.remove('hidden');
       if (btnDisconnectSyncFolder) btnDisconnectSyncFolder.classList.remove('hidden');
       if (btnConnectSyncFolder) btnConnectSyncFolder.textContent = 'Change Folder';
@@ -2710,6 +3625,135 @@ document.addEventListener('DOMContentLoaded', () => {
       if (btnSyncFolderNow) btnSyncFolderNow.classList.add('hidden');
       if (btnDisconnectSyncFolder) btnDisconnectSyncFolder.classList.add('hidden');
       if (btnConnectSyncFolder) btnConnectSyncFolder.textContent = 'Connect Local Folder';
+    }
+  }
+
+  async function restorePersistedSyncFolderHandle() {
+    const persistedHandle = await loadSyncHandleFromIdb();
+    if (!persistedHandle) {
+      if (syncFolderName) updateSyncFolderUI(syncFolderName, true);
+      return;
+    }
+    syncDirectoryHandle = persistedHandle;
+    syncFolderName = persistedHandle.name || syncFolderName;
+    try {
+      const perm = persistedHandle.queryPermission
+        ? await persistedHandle.queryPermission({ mode: 'readwrite' })
+        : 'granted';
+      const granted = perm === 'granted';
+      updateSyncFolderUI(syncFolderName, !granted);
+      if (granted) {
+        await syncTemplatesTwoWayWithFolder({ silent: true, notifyOnPull: true });
+      }
+    } catch (err) {
+      updateSyncFolderUI(syncFolderName, true);
+    }
+  }
+
+  let folderSyncQueue = Promise.resolve();
+
+  function syncTemplatesTwoWayWithFolder(options = {}) {
+    const run = () => performTwoWayFolderSync(options);
+    const next = folderSyncQueue.then(run, run);
+    folderSyncQueue = next.catch(() => {});
+    return next;
+  }
+
+  async function performTwoWayFolderSync({ silent = false, requestIfNeeded = false, notifyOnPull = false } = {}) {
+    if (!syncDirectoryHandle) {
+      if (!silent) {
+        showToast('Please click "Connect Local Folder" to select a sync directory.', 'warning');
+      }
+      return false;
+    }
+    try {
+      let perm = syncDirectoryHandle.queryPermission
+        ? await syncDirectoryHandle.queryPermission({ mode: 'readwrite' })
+        : 'granted';
+      if (perm !== 'granted' && requestIfNeeded && syncDirectoryHandle.requestPermission) {
+        perm = await syncDirectoryHandle.requestPermission({ mode: 'readwrite' });
+      }
+      if (perm !== 'granted') {
+        updateSyncFolderUI(syncFolderName || syncDirectoryHandle.name, true);
+        if (!silent) {
+          showToast('Folder access paused after browser restart — click "Sync Now" to re-authorize.', 'warning');
+        }
+        return false;
+      }
+
+      // 1. Read existing snowcow_templates.json from folder if present
+      let remoteExists = false;
+      let remotePayload = { schemaVersion: 2, templates: [], tombstones: {} };
+      try {
+        const existingHandle = await syncDirectoryHandle.getFileHandle('snowcow_templates.json', { create: false });
+        const file = await existingHandle.getFile();
+        const rawText = (await file.text()).trim();
+        if (rawText.length > 0) {
+          try {
+            remotePayload = SnowcowSync.parseTemplateSyncPayload(rawText);
+            remoteExists = true;
+          } catch (parseErr) {
+            console.error('[Snowcow] Invalid JSON in snowcow_templates.json; aborting overwrite:', parseErr);
+            if (!silent) {
+              showToast('snowcow_templates.json has invalid JSON — sync aborted to prevent data loss.', 'error');
+            }
+            return false;
+          }
+        }
+      } catch (readErr) {
+        if (readErr && readErr.name !== 'NotFoundError') {
+          throw readErr;
+        }
+      }
+
+      // 2. Reconcile per-template by ID + updated timestamp + deletion tombstones
+      const merged = SnowcowSync.reconcileTemplatesTwoWay(
+        userTemplates,
+        templateTombstones,
+        remotePayload.templates,
+        remotePayload.tombstones
+      );
+
+      // 3. Apply any newer remote changes to local storage & UI
+      if (merged.localChanged) {
+        userTemplates = merged.templates;
+        templateTombstones = merged.tombstones;
+        saveTemplatesToStorage({ skipFolderSync: true });
+      }
+
+      // 4. Write merged v2 payload back to disk whenever disk is missing, outdated, or legacy v1
+      if (!remoteExists || merged.remoteChanged || remotePayload.schemaVersion < 2) {
+        const writeHandle = await syncDirectoryHandle.getFileHandle('snowcow_templates.json', { create: true });
+        const writable = await writeHandle.createWritable();
+        await writable.write(SnowcowSync.serializeTemplateSyncPayload(merged.templates, merged.tombstones));
+        await writable.close();
+      }
+
+      updateSyncFolderUI(syncFolderName || syncDirectoryHandle.name, false);
+
+      const pulledCount = merged.pulledAdded + merged.pulledUpdated + merged.pulledDeleted;
+      if (!silent) {
+        if (pulledCount > 0) {
+          const parts = [];
+          if (merged.pulledAdded > 0) parts.push(`${merged.pulledAdded} new`);
+          if (merged.pulledUpdated > 0) parts.push(`${merged.pulledUpdated} updated`);
+          if (merged.pulledDeleted > 0) parts.push(`${merged.pulledDeleted} removed`);
+          showToast(`2-way sync complete (${parts.join(', ')} from "${syncFolderName}")!`, 'success');
+        } else {
+          showToast(`Templates in sync with "${syncFolderName}"!`, 'success');
+        }
+      } else if (notifyOnPull && pulledCount > 0) {
+        showToast(`Synced ${pulledCount} template update${pulledCount === 1 ? '' : 's'} from "${syncFolderName}"`, 'info');
+      }
+
+      return true;
+    } catch (err) {
+      console.warn('[Snowcow] Folder sync error:', err);
+      updateSyncFolderUI(syncFolderName || (syncDirectoryHandle && syncDirectoryHandle.name) || '', true);
+      if (!silent) {
+        showToast('Sync error: ' + (err.message || 'Permission expired. Please re-connect folder.'), 'error');
+      }
+      return false;
     }
   }
 
@@ -2725,15 +3769,10 @@ document.addEventListener('DOMContentLoaded', () => {
         syncDirectoryHandle = handle;
         syncFolderName = handle.name;
         chrome.storage.local.set({ snowcow_sync_folder_name: syncFolderName });
-        updateSyncFolderUI(syncFolderName);
+        await saveSyncHandleToIdb(handle);
+        updateSyncFolderUI(syncFolderName, false);
 
-        // Auto-export templates to folder
-        const fileHandle = await syncDirectoryHandle.getFileHandle('snowcow_templates.json', { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(JSON.stringify(userTemplates, null, 2));
-        await writable.close();
-
-        showToast(`Connected & mirrored templates to "${syncFolderName}"!`, 'success');
+        await syncTemplatesTwoWayWithFolder({ silent: false, requestIfNeeded: true });
       } catch (err) {
         if (err.name !== 'AbortError') {
           console.error('[Snowcow] Folder sync connect error:', err);
@@ -2745,20 +3784,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   if (btnSyncFolderNow) {
     btnSyncFolderNow.addEventListener('click', async () => {
-      if (!syncDirectoryHandle) {
-        showToast('Please click "Connect Local Folder" to re-authorize sync.', 'warning');
-        return;
-      }
-      try {
-        const fileHandle = await syncDirectoryHandle.getFileHandle('snowcow_templates.json', { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(JSON.stringify(userTemplates, null, 2));
-        await writable.close();
-        showToast('Templates synced with local folder successfully!', 'success');
-      } catch (err) {
-        console.error('[Snowcow] Folder sync error:', err);
-        showToast('Sync error: ' + (err.message || 'Permission expired. Please re-connect folder.'), 'error');
-      }
+      await syncTemplatesTwoWayWithFolder({ silent: false, requestIfNeeded: true });
     });
   }
 
@@ -2767,6 +3793,7 @@ document.addEventListener('DOMContentLoaded', () => {
       syncDirectoryHandle = null;
       syncFolderName = '';
       chrome.storage.local.remove(['snowcow_sync_folder_name']);
+      clearSyncHandleFromIdb();
       updateSyncFolderUI('');
       showToast('Disconnected local sync folder.', 'info');
     });
@@ -2806,6 +3833,18 @@ document.addEventListener('DOMContentLoaded', () => {
       chrome.storage.local.remove(['snowcow_suppress_expand_warning']);
       showToast('Reset complete: Expand Code warning will display again.', 'success');
     });
+  }
+
+  // Sync version badge dynamically from manifest & apply Canary 2px border when version contains "canary"
+  const settingsVersionLabel = document.getElementById('settings-version-label');
+  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest) {
+    const mf = chrome.runtime.getManifest();
+    const displayVer = mf.version_name || mf.version || '';
+    if (settingsVersionLabel && displayVer) {
+      settingsVersionLabel.textContent = `Snowcow v${displayVer} \u2022 MV3 Side Panel`;
+    }
+    const isCanaryBuild = /canary/i.test(`${mf.version_name || ''} ${mf.version || ''}`);
+    document.body.classList.toggle('is-canary', isCanaryBuild);
   }
 
   // Non-blocking Toast Notification Helper

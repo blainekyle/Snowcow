@@ -13,7 +13,22 @@
     return;
   }
 
+  // Tear down any prior Snowcow bridge instance in this frame on hot-reload / re-injection
+  window.dispatchEvent(new CustomEvent('__snowcow_bridge_teardown__'));
+
   console.log("%c [Snowcow] Headless Bridge Active in Frame: " + currentUrl, "color: #fff; background: #1A5632; padding: 2px 6px; border-radius: 3px; font-weight: bold;");
+
+  let isTornDown = false;
+  let monitorTimer = null;
+
+  function isContextAlive() {
+    if (isTornDown) return false;
+    try {
+      return !!(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+    } catch (e) {
+      return false;
+    }
+  }
 
   let suppressNextInput = false;
   let lastPostClickTimestamp = 0;
@@ -41,135 +56,22 @@
     return 'SN_TICKET';
   }
 
-  // Single-line Krunch minification logic
-  function krunchHtml(rawHtml) {
+  // Single-line Krunch minification + DOMParser structural balancing & whitelist export
+  function krunchHtml(rawHtml, options = {}) {
     if (!rawHtml || !rawHtml.trim()) return '';
-
-    // If content consists only of empty paragraph/break/nbsp tags, return true empty string
-    const stripped = rawHtml
-      .replace(/<(p|div)[^>]*>(\s|&nbsp;|<br\s*\/?>)*<\/(p|div)>/gi, '')
-      .replace(/<br\s*\/?>/gi, '')
-      .replace(/&nbsp;/gi, '')
-      .replace(/\s+/g, '');
-    if (!stripped) return '';
-
-    let clean = rawHtml.trim();
-    const hasCodeOpen = clean.toLowerCase().startsWith('[code]');
-    const hasCodeClose = clean.toLowerCase().endsWith('[/code]');
-
-    if (hasCodeOpen && hasCodeClose) {
-      clean = clean.substring(6, clean.length - 7);
-    }
-
-    // Preserve <pre> newlines as <br>, collapse inter-tag whitespace across line breaks, remove newlines, trim
-    const withPreProtected = clean.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (m) =>
-      m.replace(/\r?\n/g, '<br>')
-    );
-    const minified = withPreProtected
-      .replace(/>\s*\r?\n\s*</g, '><')
-      .replace(/\r?\n/g, ' ')
-      .trim();
-    if (!minified) return '';
-
-    return `[code]${minified}[/code]`;
+    return globalThis.SnowcowHtml.krunchToCode(rawHtml, options);
   }
 
   // Multi-line expanded formatting logic for inspection & training (Expand Code mode)
-  function beautifyHtml(rawHtml) {
+  function beautifyHtml(rawHtml, options = {}) {
     if (!rawHtml || !rawHtml.trim()) return '';
-
-    const stripped = rawHtml
-      .replace(/<(p|div)[^>]*>(\s|&nbsp;|<br\s*\/?>)*<\/(p|div)>/gi, '')
-      .replace(/<br\s*\/?>/gi, '')
-      .replace(/&nbsp;/gi, '')
-      .replace(/\s+/g, '');
-    if (!stripped) return '';
-
-    let clean = rawHtml.trim();
-    if (clean.toLowerCase().startsWith('[code]') && clean.toLowerCase().endsWith('[/code]')) {
-      clean = clean.substring(6, clean.length - 7).trim();
-    }
-
-    const blockTags = new Set([
-      'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-      'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
-      'blockquote', 'div', 'hr'
-    ]);
-
-    const tokens = clean.match(/<[^>]+>|[^<]+/g) || [];
-    let formatted = '';
-    let indent = 0;
-    const tab = '  ';
-
-    for (let i = 0; i < tokens.length; i++) {
-      const rawToken = tokens[i];
-      if (!rawToken || !rawToken.trim()) continue;
-      const token = rawToken.startsWith('<') ? rawToken.trim() : rawToken;
-
-      if (token.startsWith('</')) {
-        const tagMatch = token.match(/^<\/([a-z0-9]+)/i);
-        const tagName = tagMatch ? tagMatch[1].toLowerCase() : '';
-        if (blockTags.has(tagName)) {
-          indent = Math.max(0, indent - 1);
-          formatted += '\n' + tab.repeat(indent) + token;
-        } else {
-          formatted += token;
-        }
-      } else if (token.startsWith('<') && !token.startsWith('<!')) {
-        const isSelfClosing = token.endsWith('/>') || /^<(br|hr|img)[^>]*>$/i.test(token);
-        const tagMatch = token.match(/^<([a-z0-9]+)/i);
-        const tagName = tagMatch ? tagMatch[1].toLowerCase() : '';
-
-        if (blockTags.has(tagName)) {
-          if (formatted.length > 0) {
-            if (['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'ul', 'ol', 'blockquote'].includes(tagName) && indent === 0) {
-              formatted += '\n';
-            }
-            formatted += '\n';
-          }
-          formatted += tab.repeat(indent) + token;
-          if (!isSelfClosing) {
-            indent++;
-          }
-        } else {
-          formatted += token;
-        }
-      } else {
-        const prevBlockMatch = formatted.match(/<([a-z0-9]+)[^>]*>$/i);
-        const prevTagName = prevBlockMatch ? prevBlockMatch[1].toLowerCase() : '';
-        if (prevTagName && blockTags.has(prevTagName) && !['b','i','u','strong','em','a','span','s','strike'].includes(prevTagName)) {
-          formatted += '\n' + tab.repeat(indent) + token;
-        } else {
-          formatted += token;
-        }
-      }
-    }
-
-    return `[code]\n${formatted.trim()}\n[/code]`;
+    return globalThis.SnowcowHtml.beautifyToCode(rawHtml, options);
   }
 
-  // Reverse unwrap [code] tags or convert plain text to semantic HTML paragraphs
+  // Reverse unwrap [code] tags, collapse inter-tag newlines, heal via DOMParser, and normalize <div> -> <p>
   function unwrapCode(val) {
     if (!val || !val.trim()) return '';
-    const trimmed = val.trim();
-    if (trimmed.toLowerCase().startsWith('[code]') && trimmed.toLowerCase().endsWith('[/code]')) {
-      const inner = trimmed.slice(6, -7);
-      const stripped = inner
-        .replace(/<(p|div)[^>]*>(\s|&nbsp;|<br\s*\/?>)*<\/(p|div)>/gi, '')
-        .replace(/<br\s*\/?>/gi, '')
-        .replace(/&nbsp;/gi, '')
-        .replace(/\s+/g, '');
-      if (!stripped) return '';
-      return inner;
-    }
-    // Convert plain text newlines into semantic HTML paragraphs
-    const escaped = val
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-    const lines = escaped.split(/\r?\n/);
-    const htmlLines = lines.map(line => line.trim() ? `<p>${line}</p>` : '<p><br></p>');
-    return htmlLines.join('');
+    return globalThis.SnowcowHtml.unwrapAndNormalizeImport(val);
   }
 
   // Find target textarea based on target type ('work_notes' or 'comments')
@@ -328,7 +230,10 @@
       if (!dstEl) return false;
 
       suppressNextInput = true;
-      const srcVal = srcEl ? srcEl.value : (message.fallbackValue || '');
+      let srcVal = srcEl ? srcEl.value : '';
+      if (!srcVal && message.fallbackValue) {
+        srcVal = krunchHtml(message.fallbackValue);
+      }
       dstEl.value = srcVal;
       dstEl.dispatchEvent(new Event('input', { bubbles: true }));
       dstEl.dispatchEvent(new Event('change', { bubbles: true }));
@@ -359,8 +264,15 @@
         return false;
       }
 
+      if (message.healedDiff) {
+        console.warn('[Snowcow] Healed malformed HTML before [code] export:', message.healedDiff);
+      }
+
       const isExpanded = !!message.expandCode;
-      const formattedCode = rawHtml.trim() ? (isExpanded ? beautifyHtml(rawHtml) : krunchHtml(rawHtml)) : '';
+      const exportOpts = { silent: !!message.healedDiff };
+      const formattedCode = rawHtml.trim()
+        ? (isExpanded ? beautifyHtml(rawHtml, exportOpts) : krunchHtml(rawHtml, exportOpts))
+        : '';
       if (targetEl.value !== formattedCode) {
         suppressNextInput = true;
         targetEl.value = formattedCode;
@@ -375,7 +287,8 @@
   });
 
   // Track focused field to inform pSNo of user's active context
-  document.addEventListener('focusin', (e) => {
+  function onFocusIn(e) {
+    if (!isContextAlive()) { teardownBridge(); return; }
     const el = e.target;
     if (el && el.tagName === 'TEXTAREA') {
       const id = (el.id || '').toLowerCase();
@@ -385,10 +298,12 @@
         chrome.runtime.sendMessage({ action: 'SN_FIELD_FOCUSED', ticketId: extractTicketId(), field: 'comments' }).catch(() => {});
       }
     }
-  }, true);
+  }
+  document.addEventListener('focusin', onFocusIn, true);
 
   // Track direct user typing inside ServiceNow textarea to update pSNo in real time
-  document.addEventListener('input', (e) => {
+  function onFieldInput(e) {
+    if (!isContextAlive()) { teardownBridge(); return; }
     if (suppressNextInput) return;
     const el = e.target;
     if (el && el.tagName === 'TEXTAREA') {
@@ -408,10 +323,12 @@
         }).catch(() => {});
       }
     }
-  }, true);
+  }
+  document.addEventListener('input', onFieldInput, true);
 
   // Capture current state of fields before a Post/Save action completes
   function capturePrePostSnapshot() {
+    if (!isContextAlive()) return;
     const wn = getFieldData('work_notes');
     const cm = getFieldData('comments');
     if ((wn && wn.hasContent) || (cm && cm.hasContent)) {
@@ -435,7 +352,8 @@
   }
 
   // Intercept clicks on ServiceNow action buttons (Post, Save, Update)
-  document.addEventListener('click', (e) => {
+  function onActionClick(e) {
+    if (!isContextAlive()) { teardownBridge(); return; }
     const btn = e.target.closest('button, input[type="submit"], input[type="button"], a.btn');
     if (!btn) return;
 
@@ -448,10 +366,12 @@
       lastPostClickTimestamp = Date.now();
       capturePrePostSnapshot();
     }
-  }, true);
+  }
+  document.addEventListener('click', onActionClick, true);
 
   // If page unloads right after clicking Save / Update, persist snapshot for recovery
-  window.addEventListener('beforeunload', () => {
+  function onBeforeUnload() {
+    if (!isContextAlive()) return;
     if (Date.now() - lastPostClickTimestamp < 4000 && prePostSnapshot) {
       const activeField = (prePostSnapshot.workNotes && prePostSnapshot.workNotes.hasContent) ? 'work_notes' : 'comments';
       const activeHtml = (prePostSnapshot.workNotes && prePostSnapshot.workNotes.hasContent) ? prePostSnapshot.workNotes.html : (prePostSnapshot.comments ? prePostSnapshot.comments.html : '');
@@ -464,10 +384,12 @@
         }
       });
     }
-  });
+  }
+  window.addEventListener('beforeunload', onBeforeUnload);
 
   // Background monitor detecting when ServiceNow textareas are programmatically emptied (e.g. on Post)
   function monitorFieldValues() {
+    if (!isContextAlive()) { teardownBridge(); return; }
     if (suppressNextInput) return;
 
     const checkField = (fieldName) => {
@@ -500,10 +422,11 @@
     checkField('comments');
   }
 
-  setInterval(monitorFieldValues, 500);
+  monitorTimer = setInterval(monitorFieldValues, 500);
 
   // Broadcast initial field data on load so pSNo can ingest immediately
   function announceInitialContent() {
+    if (!isContextAlive()) { teardownBridge(); return; }
     const wn = getFieldData('work_notes');
     const cm = getFieldData('comments');
     if (wn) lastKnownFieldValues.work_notes = wn.raw;
@@ -517,6 +440,23 @@
       }).catch(() => {});
     }
   }
+
+  function teardownBridge() {
+    if (isTornDown) return;
+    isTornDown = true;
+    if (monitorTimer) {
+      clearInterval(monitorTimer);
+      monitorTimer = null;
+    }
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('input', onFieldInput, true);
+    document.removeEventListener('click', onActionClick, true);
+    window.removeEventListener('beforeunload', onBeforeUnload);
+    window.removeEventListener('load', announceInitialContent);
+    window.removeEventListener('__snowcow_bridge_teardown__', teardownBridge);
+  }
+
+  window.addEventListener('__snowcow_bridge_teardown__', teardownBridge);
 
   setTimeout(announceInitialContent, 200);
   window.addEventListener('load', announceInitialContent);

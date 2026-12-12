@@ -1,0 +1,40 @@
+# Snowcow Feature Roadmap & Known QoL Hit-List
+
+## Shipped in v6.2
+- **`[code]` Import/Export HTML Hardening (`html-sanitizer.js`)**: `DOMParser`-backed normalization on template import and `[code]...[/code]` export, cross-block inline tag healing, inline-tag space preservation across line wraps, strict tag/attribute sanitization, entity escaping for literal `<`/`>`, and diagnostic `console.warn` diff logging.
+- **Inline `<code>` & `<pre>` Code Blocks**: Full sanitizer whitelist, toolbar controls (editor + template editor), `Enter` (line break) / `Shift+Enter` (exit block) ergonomics, and single-line `[code]` export (`\n` -> `<br>` inside `<pre>` to avoid ServiceNow `nl2br` double-spacing).
+- **Automatic URL Self-Linking with Discrete `Ctrl+Z` Undo**: Typed (Space/Enter) and pasted bare `http://` / `https://` URLs convert automatically to `<a href="...">url</a>` in a separate native undo step so the first `Ctrl+Z` reverts to plain text without deleting the text. Skips `<a>`, `<code>`, and `<pre>`.
+- **10-Slot Multi-Post Recovery Buffer, Custom Vector & Adjacent Caret (`▾`)**: Immediate zero-delay ServiceNow field sync on restore, custom dark-adapted starburst restore icon on `#btn-recover-post` (1-click latest restore), and adjacent `▾` dropdown picker (`#btn-recover-history`) displaying the last 10 posted, cleared, or replaced drafts across tickets.
+- **Two-Way Timestamp & Tombstone Folder Sync + Persisted Folder Handle**: `FileSystemDirectoryHandle` persists in IndexedDB (`snowcow_fs_handles`) across Side Panel sessions and performs automatic bidirectional per-template reconciliation (`id` + `updated` epoch timestamp + 180-day deletion tombstones, backwards-compatible with v1 array JSON) on startup, template modal open, folder connect, and template edits.
+- **Dedicated Local Chromium Tester & CWS Anti-Regression Packager**: Persistent ServiceNow test browser (`test-snowcow.cmd` / `dev-tester/launch-tester.js`), visual Canary 2px perimeter border, automated sanitizer + sync unit tests, CWS permission baseline fast-track check, and monotonic CWS `.zip` packaging (`package-cws.cmd`).
+
+## Shipped in v6.1
+- **`minP` Image Studio Quality Slider Fix**: Fixed decimal-to-percentage conversion (`0.80` -> `80%`) in `loadImageFromSrc()` so default quality is never clamped to `5%`.
+- **Direct Paste Preferences Sync**: Direct `Ctrl+V` screenshot pastes in the editor honor configured Settings (`defaultMaxDimension` and `defaultCompressionQuality`).
+- **Inline Space & `<pre>` Line-Break Preservation**: Preserved single-line spaces between adjacent inline tags and `<pre>` line breaks during `[code]` minification, plus sanitized legacy comments and documentation.
+
+---
+
+## Known QoL Hit-List (v6.3+ Candidates)
+
+### 1. Templates & Snippets Modal UI Overhaul *(High Priority UI Target)*
+- Redesign the Templates & Snippets interface out of its current cramped modal layout ("UI valley").
+- Streamline browsing, previewing, quick-inserting, and editing snippets inside narrow 1/3-screen side panel widths without excessive scrolling or modal nesting.
+
+### 2. Quick Table Row/Column Context Controls
+- Add lightweight contextual table controls (`+ Row`, `- Row`, `+ Col`, `- Col`) when the cursor sits inside a `<table>` in `#editor`, avoiding raw HTML editing in Expand Code mode when adding rows to troubleshooting checklists.
+
+---
+
+## Long-Horizon / On-Hold
+
+### 1. "ServiceNow Styler" — Curated Agent UI CSS Overrides & Customizer *(Lower Priority / Long-Term)*
+- **Strategic Fit**: Consolidating ServiceNow agent QoL styling directly into Snowcow avoids burning a separate Chrome Web Store publisher slot (CWS 3-extension limit) and requires **zero additional manifest permissions**—Snowcow already runs an `all_frames: true` content script scoped to `*://*.service-now.com/*` (`gsft_main` + outer shell) with persistent `chrome.storage` sync.
+- **Core Concept**: A structured, purpose-built CSS override injector (Stylus/Tampermonkey power without brittle DIY maintenance):
+  - **Curated QoL Controls**: Purpose-made toggles, density presets, and sliders targeting ServiceNow UI friction—e.g., compact margin/padding overrides (especially helpful when ServiceNow shares a 1080p screen with a 1/3-width Snowcow side panel), hiding noisy chrome/banners, scaling UI elements and activity stream cards, widening compose fields, or adding stronger visual guardrails between internal Work Notes and customer-visible Additional Comments.
+  - **Optional Custom CSS Drawer**: Power-user / learning-friendly raw CSS ruleset editor scoped to ServiceNow frames, complementing Snowcow's "learn web code on the job" philosophy.
+  - **Instant Master Bypass Toggle**: 1-click kill-switch to temporarily suspend all custom styles (so agents can verify stock ServiceNow layout or capture clean customer-facing screenshots) + JSON preset export/sync alongside templates.
+
+### 2. ServiceNow Next Experience / Service Operations Workspace (SOW) Support
+- **Status**: Deferred until employer schedules a Next Experience / SOW migration or external Chrome Web Store adoption creates clear demand.
+- **Technical Scope**: Classic UI16 (`gsft_main` iframe + deterministic `#activity-stream-*-textarea` DOM) differs fundamentally from Next Experience / Polaris / SOW, which nests activity compose fields inside multi-layer open Web Component Shadow Roots (`macroponent-*` -> `sn-workspace-*` -> `now-textarea`). Requires recursive Shadow DOM traversal (`querySelectorDeep`) and a dedicated Next Experience PDI test harness.
