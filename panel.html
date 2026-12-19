@@ -142,7 +142,19 @@
 
       <div class="toolbar-group">
         <button type="button" class="tool-btn" data-command="createLink" title="Insert Link">🔗</button>
-        <button type="button" class="tool-btn" id="btn-insert-table" title="Insert Table">⊞</button>
+        <div class="table-picker-wrap" id="table-picker-wrap">
+          <button type="button" class="tool-btn" id="btn-insert-table" title="Insert Table (choose rows × cols)" aria-haspopup="true" aria-expanded="false">⊞</button>
+          <div id="table-grid-popover" class="table-grid-popover hidden" role="dialog" aria-label="Insert Table">
+            <div class="table-picker-header">
+              <span id="table-picker-label" class="table-picker-label">3 × 3 Table</span>
+              <label class="table-picker-hdr-chk" title="Include bold header row (&lt;thead&gt;)">
+                <input type="checkbox" id="chk-table-picker-header" checked>
+                <span>Header</span>
+              </label>
+            </div>
+            <div id="table-picker-grid" class="table-picker-grid" role="grid" aria-label="Table dimensions"></div>
+          </div>
+        </div>
         <button type="button" class="tool-btn" id="btn-open-image-modal" title="Insert / Process Image (minP)">🖼️ Image</button>
         <button type="button" class="tool-btn" id="btn-clean-styles" title="Clean Non-Standard Styles">🧹 Clean</button>
       </div>
@@ -150,6 +162,26 @@
 
     <!-- Main Rich Text Editor Container -->
     <main class="editor-main">
+      <!-- Contextual Table Controls Bar (visible whenever cursor is inside a <table>) -->
+      <div id="table-context-bar" class="table-context-bar hidden" role="toolbar" aria-label="Table Structure Controls">
+        <span id="table-ctx-badge" class="table-ctx-badge" title="Active table cell coordinates">⊞ R1·C1</span>
+        <div class="table-ctx-group">
+          <button type="button" class="table-ctx-btn" data-table-action="row-above" title="Insert row above current row">↑+ Row</button>
+          <button type="button" class="table-ctx-btn" data-table-action="row-below" title="Insert row below current row">Row ↓+</button>
+          <button type="button" class="table-ctx-btn danger-subtle" data-table-action="row-delete" title="Delete current row">− Row</button>
+        </div>
+        <div class="table-ctx-sep"></div>
+        <div class="table-ctx-group">
+          <button type="button" class="table-ctx-btn" data-table-action="col-left" title="Insert column to the left">←&#8200;+ Col</button>
+          <button type="button" class="table-ctx-btn" data-table-action="col-right" title="Insert column to the right">Col →&#8200;+</button>
+          <button type="button" class="table-ctx-btn danger-subtle" data-table-action="col-delete" title="Delete current column">− Col</button>
+        </div>
+        <div class="table-ctx-sep"></div>
+        <div class="table-ctx-group">
+          <button type="button" id="btn-table-toggle-hdr" class="table-ctx-btn" data-table-action="toggle-header" title="Toggle header row (&lt;th&gt;)">Hdr</button>
+          <button type="button" class="table-ctx-btn danger" data-table-action="table-delete" title="Delete entire table">🗑️</button>
+        </div>
+      </div>
       <div id="editor" class="editor-content" contenteditable="true" spellcheck="true" data-placeholder="Type or paste your rich ticket notes here... Snowcow automatically syncs to the ticket field in real time."></div>
     </main>
 
@@ -571,6 +603,29 @@
             </div>
           </div>
 
+          <!-- ServiceNow Ticket Auto-Linker (Page DOM) -->
+          <div class="settings-section">
+            <h4 class="settings-section-title">🔗 ServiceNow Ticket Auto-Linker</h4>
+            <p class="settings-desc">Automatically turns plain-text ticket numbers inside posted comments, work notes, and non-form HTML into clickable links that open in Full Agent Shell in a new tab (skips form fields and the active ticket itself).</p>
+
+            <label class="settings-toggle-card" for="chk-autolink-tickets">
+              <div class="settings-toggle-text">
+                <span class="settings-toggle-title">Hyperlink Ticket Numbers in Notes &amp; Comments</span>
+                <span class="settings-subtext">Applies live across open ServiceNow tabs without modifying outbound emails.</span>
+              </div>
+              <input type="checkbox" id="chk-autolink-tickets" class="settings-toggle-checkbox" checked>
+            </label>
+
+            <div id="wrap-autolink-prefixes" class="settings-autolink-prefixes">
+              <div class="settings-prefix-label-row">
+                <label for="input-autolink-prefixes" class="form-label">Recognized Ticket Prefixes (6–10 digits)</label>
+                <button type="button" id="btn-reset-autolink-prefixes" class="settings-inline-link-btn" title="Restore default ServiceNow prefixes">Reset Defaults</button>
+              </div>
+              <input type="text" id="input-autolink-prefixes" class="modal-text-input settings-mono-input" value="INC, RITM, REQ, SCTASK, CHG, PRB, TASK, CTASK, PTASK, IMS" spellcheck="false">
+              <span class="settings-subtext"><code>KB</code> is omitted by default so Windows Update patch IDs (e.g. <code>KB5034441</code>) are not false-linked.</span>
+            </div>
+          </div>
+
           <!-- Image Defaults -->
           <div class="settings-section">
             <h4 class="settings-section-title">🖼️ Image Compression Defaults</h4>
@@ -673,6 +728,11 @@
                   <td>Unlink Auto-URL</td>
                   <td>Press once right after pasting or typing a URL to revert an auto-link back to plain text.</td>
                 </tr>
+                <tr>
+                  <td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td>
+                  <td>Navigate Table Cells</td>
+                  <td>Moves across cells inside a table (<kbd>Tab</kbd> on the final cell appends a new row).</td>
+                </tr>
               </tbody>
             </table>
           </div>
@@ -705,7 +765,7 @@
 
       <div class="modal-footer">
         <div class="footer-left">
-          <span id="settings-version-label" class="settings-version-label">Snowcow v6.2 &bull; MV3 Side Panel</span>
+          <span id="settings-version-label" class="settings-version-label">Snowcow v6.3 &bull; MV3 Side Panel</span>
         </div>
         <div class="footer-right">
           <button type="button" id="btn-settings-close-bottom" class="modal-btn secondary">Close</button>

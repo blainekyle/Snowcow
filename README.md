@@ -1,10 +1,13 @@
 <div align="center">
-  <img src="icons/icon128.png" alt="Snowcow Logo" width="128" height="128" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icons/icon128-dark.png" />
+    <img src="icons/icon128.png" alt="Snowcow Logo" width="128" height="128" />
+  </picture>
   <h1>Snowcow</h1>
   <p><strong>A rich-text ServiceNow ticket workspace, hardened live <code>[code]</code> field bridge, and <code>minP</code> image compression studio inside Chrome's Side Panel.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Manifest-V3-003366?style=flat-square" alt="Manifest V3" />
-    <img src="https://img.shields.io/badge/Version-6.2-1D428A?style=flat-square" alt="Version 6.2" />
+    <img src="https://img.shields.io/badge/Version-6.3-1D428A?style=flat-square" alt="Version 6.3" />
     <img src="https://img.shields.io/badge/Side_Panel-Native-28A745?style=flat-square" alt="Chrome Side Panel" />
   </p>
 </div>
@@ -13,26 +16,31 @@
 
 ## Overview
 
-**Snowcow** is a zero-telemetry Chrome Side Panel extension built for IT analysts, help desk teams, and systems engineers who draft formatted updates across multiple ServiceNow tickets. It pairs a WYSIWYG rich-text editor with real-time two-way ServiceNow `[code]...[/code]` journal synchronization, `DOMParser`-backed HTML healing, automatic per-ticket draft segregation, 10-draft post recovery history, two-way cloud-folder template sync, and an integrated **`minP` Image Studio & 10-Slot Gallery** for resizing, cropping, and compressing inline screenshots.
+**Snowcow** is a zero-telemetry Chrome Side Panel extension built for IT analysts, help desk teams, and systems engineers who draft formatted updates across multiple ServiceNow tickets. It pairs a WYSIWYG rich-text editor with real-time two-way ServiceNow `[code]...[/code]` journal synchronization, `DOMParser`-backed HTML healing, scoped Activity Stream ticket-number auto-linking, interactive table building, automatic per-ticket draft segregation, 10-draft post recovery history, two-way cloud-folder template sync, and an integrated **`minP` Image Studio & 10-Slot Gallery**.
 
-![Snowcow v6.2 Live Real-Time Sync with ServiceNow](docs/screenshots/01-live-sync-workspace.png)
+![Snowcow Live Real-Time Sync with ServiceNow](docs/screenshots/01-live-sync-workspace.png)
 
 ---
 
-## ✨ What’s New in v6.2
+## ✨ What’s New in v6.3
 
-- **Hardened `DOMParser` Import & `[code]` Export Sanitizer (`html-sanitizer.js`)**: Normalizes pre-populated ServiceNow `[code]` templates on import (collapsing block-adjacent formatting newlines while preserving spaces between inline tags), heals unclosed tags and cross-block inline leaks before `[code]...[/code]` export, strips non-whitelisted attributes (`style`, `class`, `id`), entity-escapes literal `<` / `>` in text nodes, and logs structural repairs to DevTools without interrupting workflows.
-- **First-Class `<code>` & `<pre>` Code Formatting**: Dedicated inline `` `c` `` (`<code>`) and multi-line `Pre` (`<pre>`) toolbar buttons in both the main editor and template editor, with <kbd>Enter</kbd> (line break) / <kbd>Shift</kbd>+<kbd>Enter</kbd> (exit block) ergonomics and `<br>` single-line `[code]` export that prevents ServiceNow `nl2br` double-spacing.
-- **Auto-Linked URLs with Discrete <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo**: Pasted or typed `http://` / `https://` URLs convert automatically into self-links as an isolated step on Chromium's native undo stack—pressing <kbd>Ctrl</kbd>+<kbd>Z</kbd> once reverts the link to plain text without deleting what you pasted or typed. Skips `<a>`, `<code>`, and `<pre>`.
-- **10-Slot Multi-Post Recovery Buffer & Split Picker (`▾`)**: Preserves 1-click instant recovery of your latest post (with immediate ServiceNow field sync) while adding an adjacent **`▾`** history menu listing your last **10** posted, cleared, or replaced drafts across tickets.
-- **Two-Way Timestamp & Tombstone Cloud Folder Sync**: Persists your connected OneDrive / Google Drive / shared `FileSystemDirectoryHandle` in IndexedDB across Side Panel sessions and reconciles `snowcow_templates.json` bidirectionally per template (`id` + `updated` timestamp + 180-day deletion tombstones).
+- **Scoped ServiceNow Ticket Number Auto-Linker**: Automatically turns plain-text ticket numbers (`INC`, `RITM`, `REQ`, `SCTASK`, `CHG`, `PRB`, `TASK`, `CTASK`, `PTASK`, `IMS`, 6–10 digits, customizable in **Settings**) inside posted comments, work notes (including Polaris `<sn-html-content-wrapper>` Shadow DOM journal cards), and non-form HTML into clickable links that open in **Full Agent Shell** (`/nav_to.do?uri=...`) in a new tab—skipping ticket form fields, `<code>`/`<pre>`, Windows `KB` patch IDs, and the currently open ticket. Toggling off in Settings instantly unwraps links back to plain text without reloading.
+- **Interactive `6×6` Table Builder & Contextual Structure Bar**: Clicking **`⊞`** now opens a visual `6×6` grid picker with a **`Header`** toggle (`<thead>`). Placing the cursor inside any table cell reveals a slim docked structure bar (`↑+ Row`, `Row ↓+`, `− Row`, `← + Col`, `Col → +`, `− Col`, `Hdr` toggle, `🗑️` delete) with full native <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo support and <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> cell navigation (pressing <kbd>Tab</kbd> on the final cell appends a new row automatically).
+- **Theme-Aware Snowcow v2.1 Iconography**: New negative-space multi-size raster icons (`16`, `32`, `48`, `128`) with white negative-space fill and automatic light/dark browser theme switching (framed with a crisp black square border on light themes; clean borderless silhouette on dark themes).
+- **Settings Polish**: Fixed `Default JPEG/WebP Quality` dropdown display matching (`0.8` → `"0.80"`).
+
+### Previously in v6.2
+- **Hardened `DOMParser` `[code]` Import/Export Sanitizer (`html-sanitizer.js`)**: Heals malformed pre-populated templates, fixes cross-block inline tag leaks, strips rogue attributes, escapes literal `<` / `>`, and logs repairs to DevTools.
+- **First-Class `<code>` & `<pre>` Formatting**: Toolbar buttons across main & template editors, <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> ergonomics, and single-line `<br>` export inside `<pre>`.
+- **Auto-Linked URLs with Discrete <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo**: Pasted/typed `http(s)://` URLs self-link as an isolated undo step so the first <kbd>Ctrl</kbd>+<kbd>Z</kbd> reverts to plain text.
+- **10-Slot Multi-Post Recovery (`▾`) & Two-Way Timestamp Folder Sync**: Rolling 10-draft recovery dropdown + IndexedDB-persisted bidirectional `snowcow_templates.json` reconciliation.
 
 ---
 
 ## Key Features
 
 ### 1. Per-Ticket Draft Segregation, Safety Guards & 10-Draft Recovery
-- **Automatic Ticket Detection (`INC`, `RITM`, `SCTASK`, `CHG`, `PRB`, `TASK`)**: Reads the ticket number from the active ServiceNow form and loads that ticket's isolated draft bucket (retaining up to the 50 most recently edited tickets locally).
+- **Automatic Ticket Detection (`INC`, `RITM`, `REQ`, `SCTASK`, `CHG`, `PRB`, `TASK`)**: Reads the ticket number from the active ServiceNow form and loads that ticket's isolated draft bucket (retaining up to the 50 most recently edited tickets locally).
 - **Separate `Work Notes` & `Additional Comments` Buffers**: The segmented header toggle switches cleanly between **Work Notes (Internal)** and **Additional Comments (Customer)**, keeping both buffers separate per ticket.
 - **Ticket-Mismatch Protection & Non-ServiceNow Lock Overlay**: Before writing to a page textarea, Snowcow verifies that the target frame's ticket ID matches the active draft (`expectedTicketId === currentFrameTicket`) to prevent cross-ticket overwrites during rapid tab switching. Non-ServiceNow tabs display a protective lock overlay until you return to a valid ticket.
 - **In-Place Field Actions & Rolling 10-Draft Recovery**:
@@ -41,9 +49,9 @@
 
 ![10-Slot Cached Draft Recovery and Expand Code Inspection Mode](docs/screenshots/02-recovery-and-expand-code.png)
 
-### 2. Two-Way Live `[code]` Sync, Rich Formatting & Expand Code
+### 2. Two-Way Live `[code]` Sync, Rich Formatting, Interactive Tables & Expand Code
 - **Continuous Two-Way Sync**: Typing or formatting in Snowcow updates ServiceNow's textarea in real time as single-line minified `[code]...[/code]` HTML (preventing ServiceNow's `white-space: pre-wrap` / `nl2br` parser from inserting unintended blank lines). Typing directly inside ServiceNow's native textarea updates Snowcow's editor in reverse, unwrapping and healing `[code]` blocks back into rich text.
-- **Formatting Toolbar**: Bold, italic, underline, strikethrough, inline `<code>`, headings (`H2`–`H4`), paragraphs, horizontal rules (`<hr>`), bulleted/numbered lists (plus `- ` / `1. ` Markdown auto-lists), blockquotes, `<pre>` code blocks, hyperlinks, tables (`⊞`), and a **Clean (`🧹`)** button to scrub pasted styles.
+- **Formatting Toolbar & Table Builder**: Bold, italic, underline, strikethrough, inline `<code>`, headings (`H2`–`H4`), paragraphs, horizontal rules (`<hr>`), bulleted/numbered lists (plus `- ` / `1. ` Markdown auto-lists), blockquotes, `<pre>` code blocks, hyperlinks, a `6×6` visual table builder (`⊞`) with contextual row/column controls, and a **Clean (`🧹`)** button to scrub pasted styles.
 - **Expand Code Mode (`</>`)**: Session-only toggle that outputs indented, multi-line `[code]` HTML to the ServiceNow textarea for source inspection, custom HTML tweaks, and on-the-job learning.
 
 ### 3. `minP` Image Studio & 10-Slot Persistent Gallery
@@ -72,8 +80,9 @@
 | <kbd>Alt</kbd> + <kbd>T</kbd> | **Open Templates** | Opens the Templates & Snippets modal. |
 | <kbd>Alt</kbd> + <kbd>I</kbd> | **Open Image Studio** | Launches the `minP` Image Compressor & 10-slot Gallery. |
 | <kbd>Alt</kbd> + <kbd>X</kbd> | **Switch Target Field** | Toggles between **Work Notes (Internal)** and **Additional Comments**. |
+| <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> | **Navigate Table Cells** | Steps across cells inside a table (<kbd>Tab</kbd> on the final cell appends a new row). |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | **Exit `<pre>` Block** | Exits a `<pre>` code block into a new paragraph below (plain <kbd>Enter</kbd> adds a line break inside `<pre>`). |
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | **Unlink Auto-URL** | Press once immediately after pasting/typing a URL to revert an auto-link back to plain text. |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | **Unlink Auto-URL / Undo Table Edit** | Reverts an auto-linked URL back to plain text on first press, or undoes table row/column edits. |
 | <kbd>Enter</kbd> | **Apply Crop** | Confirms an active image crop inside the `minP` Cropper. |
 | <kbd>Esc</kbd> | **Dismiss Menu / Modal** | Cancels an active crop or closes open popovers/modals and restores editor focus. |
 
@@ -88,7 +97,7 @@
 4. Click **Load unpacked** and select the root repository folder.
 
 ### Option 2: From Release Package (`.zip`)
-1. Download the latest `Snowcow-v6.2.zip` from the [**Releases**](https://github.com/blainekyle/Snowcow/releases) page.
+1. Download the latest `Snowcow-v6.3.zip` from the [**Releases**](https://github.com/blainekyle/Snowcow/releases) page.
 2. Extract the `.zip` archive and load the extracted folder via **Load unpacked** on `chrome://extensions/`.
 
 ---
@@ -98,21 +107,23 @@
 ```text
 snowcow/
 ├── icons/
-│   ├── icon16.png            # 16×16 toolbar icon
-│   ├── icon48.png            # 48×48 extensions page icon
-│   └── icon128.png           # 128×128 store & README logo
-├── docs/screenshots/         # Automated HiDPI workspace screenshots
-├── dev-tester/               # Local Chromium tester, regression suite & CWS packager (excluded from CWS .zip)
-├── manifest.json             # Manifest V3 config (sidePanel, storage, activeTab, scripting, Alt+P)
-├── background.js             # Service worker configuring Side Panel & ServiceNow frame re-injection
-├── html-sanitizer.js         # Shared DOMParser [code] import normalizer & export sanitizer/healer
-├── content.js                # ServiceNow ticket ID detection, 2-way field sync & pre-post snapshot bridge
-├── panel.html                # Side Panel UI, toolbar, 10-draft recovery menu & modal markup
-├── panel.css                 # Responsive Side Panel theme & custom vector iconography styles
-├── panel.js                  # Per-ticket draft manager, WYSIWYG editor, 2-way folder sync & minP studio
-├── cropper.min.css           # Bundled Cropper.js v1.6.1 stylesheet
-├── cropper.min.js            # Bundled Cropper.js v1.6.1 library
-└── ROADMAP.md                # Release history & upcoming feature roadmap
+│   ├── icon16.png / icon16-dark.png    # 16×16 light (bordered) & dark toolbar icons
+│   ├── icon32.png / icon32-dark.png    # 32×32 HiDPI light (bordered) & dark toolbar icons
+│   ├── icon48.png / icon48-dark.png    # 48×48 extensions page icons
+│   ├── icon128.png / icon128-dark.png  # 128×128 store & README logos
+│   └── snowcow-ico-2.1.svg             # Master vector source
+├── docs/screenshots/                   # Automated HiDPI workspace screenshots
+├── dev-tester/                         # Local Chromium tester, regression suite & CWS packager (excluded from CWS .zip)
+├── manifest.json                       # Manifest V3 config (sidePanel, storage, activeTab, scripting, Alt+P)
+├── background.js                       # Service worker configuring Side Panel, frame injection & theme icon sync
+├── html-sanitizer.js                   # Shared DOMParser [code] import normalizer & export sanitizer/healer
+├── content.js                          # ServiceNow ticket ID detection, 2-way sync, pre-post snapshot & DOM ticket auto-linker
+├── panel.html                          # Side Panel UI, toolbar, table builder, 10-draft recovery menu & modals
+├── panel.css                           # Responsive Side Panel theme & custom vector iconography styles
+├── panel.js                            # Per-ticket draft manager, WYSIWYG editor, table ops, 2-way sync & minP studio
+├── cropper.min.css                     # Bundled Cropper.js v1.6.1 stylesheet
+├── cropper.min.js                      # Bundled Cropper.js v1.6.1 library
+└── ROADMAP.md                          # Release history & upcoming feature roadmap
 ```
 
 ---
@@ -120,7 +131,7 @@ snowcow/
 ## Development Harness & CWS Packaging
 
 - **`test-snowcow.cmd`** (`node dev-tester/launch-tester.js`): Launches dedicated Chrome for Testing (Chromium) with an isolated persistent profile (`%LOCALAPPDATA%\Snowcow-Dev-Tester\UserData`) for ServiceNow SSO/cookie retention and live CDP hot-reloading (`127.0.0.1:9333`).
-- **`package-cws.cmd`** (`node dev-tester/package-cws.js`): Verifies monotonic CWS versioning, checks zero permission drift against the published CWS baseline, validates JS syntax and `panel.html` DOM balance, runs the 7-group sanitizer + 2-way sync unit tests (`dev-tester/test-sanitizer.js`), and builds a clean 12-file `releases/Snowcow-v6.2.zip`.
+- **`package-cws.cmd`** (`node dev-tester/package-cws.js`): Verifies monotonic CWS versioning, checks zero permission drift against the published CWS baseline, validates JS syntax and `panel.html` DOM balance, runs the 9-group sanitizer + sync + ticket-linker + table-ops unit tests (`dev-tester/test-sanitizer.js`), and builds a clean 17-file `releases/Snowcow-v6.3.zip`.
 - **`node dev-tester/bump-version.js`**: Manages CWS-safe monotonic version transitions (`status`, `canary`, `rc`, `release <X.Y>`, `mark-published`).
 
 ---
@@ -129,5 +140,5 @@ snowcow/
 
 - **`sidePanel`**: Runs the Snowcow workspace natively in Chrome's Side Panel (`Alt+P` default shortcut).
 - **`storage` & `unlimitedStorage`**: Stores per-ticket drafts, templates/snippets, deletion tombstones, the 10-slot image gallery, 10-draft post recovery snapshots, and user settings locally.
-- **`activeTab`, `scripting` & `*://*.service-now.com/*`**: Connects the Side Panel exclusively to ServiceNow ticket frames to detect active ticket IDs and synchronize `Work Notes` and `Additional Comments`.
+- **`activeTab`, `scripting` & `*://*.service-now.com/*`**: Connects the Side Panel exclusively to ServiceNow ticket frames to detect active ticket IDs, linkify ticket references in notes/comments, and synchronize `Work Notes` and `Additional Comments`.
 - **`clipboardRead`**: Enables pasting screenshots into the `minP` Image Studio via the **Paste Clipboard** button.

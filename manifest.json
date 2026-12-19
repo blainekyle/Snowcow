@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Snowcow",
-  "version": "6.2",
+  "version": "6.3",
   "description": "Rich text formatting, minP image handling, and live code posting for ServiceNow.",
   "permissions": [
     "sidePanel",
@@ -34,6 +34,7 @@
     "default_title": "Snowcow",
     "default_icon": {
       "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
@@ -52,6 +53,7 @@
   },
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   }

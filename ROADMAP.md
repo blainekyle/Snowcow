@@ -1,5 +1,11 @@
 # Snowcow Feature Roadmap & Known QoL Hit-List
 
+## Shipped in v6.3
+- **Scoped ServiceNow Ticket Number Auto-Linker (Page DOM)**: Default-ON toggle in Settings (`autoLinkTickets` + customizable `autoLinkPrefixes`) that linkifies plain-text ticket references (`INC`, `RITM`, `REQ`, `SCTASK`, `CHG`, `PRB`, `TASK`, `CTASK`, `PTASK`, `IMS`, 6–10 digits) strictly inside posted comments, work notes, and non-form HTML (`<sn-html-content-wrapper>` Shadow DOM + light DOM, skipping ticket form fields, compose inputs, and the currently open ticket) to open in Full Agent Shell (`/nav_to.do?uri=...`) in a new tab, with live `MutationObserver` lazy-stream support and instant plain-text unwrap on toggle-off.
+- **Interactive Table Builder & Contextual Row/Column Controls**: `6×6` visual dimension picker on `⊞` (with optional header row), docked contextual table toolbar (`↑+ Row`, `Row ↓+`, `− Row`, `← + Col`, `Col → +`, `− Col`, `Hdr` toggle, `🗑️` Delete Table) with native `Ctrl+Z` undo preservation, and `Tab` / `Shift+Tab` cell navigation (auto-appending a row on `Tab` from the last cell).
+- **Snowcow v2.1 Negative-Space Iconography (Theme-Aware)**: Rendered `16×16`, `32×32`, `48×48`, and `128×128` raster icons from `snowcow-ico-2.1.svg` with white negative-space fill, black square border for light themes, and dynamic `chrome.action.setIcon` switching to borderless `-dark.png` variants on dark themes.
+- **Settings Quality Dropdown Display Fix**: Normalized `0.8` -> `"0.80"` option matching on `select-default-quality`.
+
 ## Shipped in v6.2
 - **`[code]` Import/Export HTML Hardening (`html-sanitizer.js`)**: `DOMParser`-backed normalization on template import and `[code]...[/code]` export, cross-block inline tag healing, inline-tag space preservation across line wraps, strict tag/attribute sanitization, entity escaping for literal `<`/`>`, and diagnostic `console.warn` diff logging.
 - **Inline `<code>` & `<pre>` Code Blocks**: Full sanitizer whitelist, toolbar controls (editor + template editor), `Enter` (line break) / `Shift+Enter` (exit block) ergonomics, and single-line `[code]` export (`\n` -> `<br>` inside `<pre>` to avoid ServiceNow `nl2br` double-spacing).
@@ -15,14 +21,11 @@
 
 ---
 
-## Known QoL Hit-List (v6.3+ Candidates)
+## Known QoL Hit-List (v6.4+ Candidates)
 
 ### 1. Templates & Snippets Modal UI Overhaul *(High Priority UI Target)*
 - Redesign the Templates & Snippets interface out of its current cramped modal layout ("UI valley").
 - Streamline browsing, previewing, quick-inserting, and editing snippets inside narrow 1/3-screen side panel widths without excessive scrolling or modal nesting.
-
-### 2. Quick Table Row/Column Context Controls
-- Add lightweight contextual table controls (`+ Row`, `- Row`, `+ Col`, `- Col`) when the cursor sits inside a `<table>` in `#editor`, avoiding raw HTML editing in Expand Code mode when adding rows to troubleshooting checklists.
 
 ---
 

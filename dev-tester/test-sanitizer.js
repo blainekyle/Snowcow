@@ -511,10 +511,84 @@ function runSanitizerTests() {
     );
     assert.strictEqual(secondPass.localChanged, false);
     assert.strictEqual(secondPass.remoteChanged, false);
+
+    // 8. Scoped ServiceNow Ticket Number Auto-Linker (SnowcowTicketLinker in content.js)
+    const contentSrc = fs.readFileSync(path.resolve(__dirname, '..', 'content.js'), 'utf8');
+    const contentSandbox = {
+      window: { location: { href: 'https://example.com/' } },
+      document: { querySelector: () => null }
+    };
+    contentSandbox.globalThis = contentSandbox;
+    vm.runInNewContext(contentSrc, contentSandbox);
+    const Linker = contentSandbox.SnowcowTicketLinker;
+    assert.ok(Linker && typeof Linker.findTicketMatchesInText === 'function', 'SnowcowTicketLinker missing on content.js');
+
+    const parsedPfx = Array.from(Linker.parseTicketPrefixes('task, inc, sctask, req, ritm'));
+    assert.strictEqual(parsedPfx[0], 'SCTASK', 'Longest prefix SCTASK must sort ahead of TASK');
+
+    assert.strictEqual(
+      Linker.buildAgentTicketUrl('https://acme.service-now.com/', 'RITM', 'RITM1234567', { newTab: true }),
+      'https://acme.service-now.com/nav_to.do?uri=sc_req_item.do%3Fsysparm_query%3Dnumber%3DRITM1234567'
+    );
+    assert.strictEqual(
+      Linker.buildAgentTicketUrl('https://acme.service-now.com', 'REQ', 'REQ0045120', { newTab: true }),
+      'https://acme.service-now.com/nav_to.do?uri=sc_request.do%3Fsysparm_query%3Dnumber%3DREQ0045120'
+    );
+    assert.strictEqual(
+      Linker.buildAgentTicketUrl('https://acme.service-now.com', 'HRC', 'HRC0102030', { newTab: true }),
+      'https://acme.service-now.com/nav_to.do?uri=task.do%3Fsysparm_query%3Dnumber%3DHRC0102030'
+    );
+    assert.strictEqual(
+      Linker.buildAgentTicketUrl('https://acme.service-now.com', 'INC', 'INC1234567', { newTab: false }),
+      'https://acme.service-now.com/incident.do?sysparm_query=number=INC1234567'
+    );
+
+    const defRe = Linker.buildTicketRegex(Linker.DEFAULT_TICKET_PREFIXES);
+    const sampleNote = 'Related to INC9999999 (current), see RITM1234567/REQ7654321, sctask00112233, patch KB5034441, host srv-inc2223334.local, and https://acme.service-now.com/incident.do?number=INC5556667.';
+    const hits = Array.from(Linker.findTicketMatchesInText(sampleNote, defRe, 'INC9999999'), h => h.ticketUpper);
+    assert.deepStrictEqual(
+      hits,
+      ['RITM1234567', 'REQ7654321', 'SCTASK00112233'],
+      'Should match RITM/REQ/SCTASK while skipping current ticket, Windows KB, hostname, and raw URLs'
+    );
+
+    // 9. Interactive Table Builder & Structural Row/Column/Header Operations (SnowcowTableOps in panel.js)
+    const TableOps = syncSandbox.SnowcowTableOps;
+    assert.ok(TableOps && typeof TableOps.mutateTableStructure === 'function', 'SnowcowTableOps missing on panel.js');
+
+    const built2x2 = TableOps.buildTableHtml(2, 2, true);
+    assert.strictEqual(
+      built2x2,
+      '<table><thead><tr><th><br></th><th><br></th></tr></thead><tbody><tr><td><br></td><td><br></td></tr></tbody></table>'
+    );
+
+    const mockDoc = new MockDOMParser().parseFromString(built2x2);
+    const tbl = mockDoc.body.querySelector('table');
+    assert.strictEqual(TableOps.hasHeaderRow(tbl), true);
+
+    // row-below from thead row (row 0) should insert a <td> row at the top of <tbody>
+    const rBelow = TableOps.mutateTableStructure(tbl, 0, 1, 'row-below', mockDoc, { focusFirstCol: true });
+    assert.strictEqual(rBelow.deletedTable, false);
+    assert.strictEqual(rBelow.targetRow, 1);
+    assert.strictEqual(rBelow.targetCol, 0);
+    assert.strictEqual(TableOps.getDirectRows(tbl).length, 3);
+
+    // col-right at col 0 should insert column 1 (<th> in thead, <td> in tbody)
+    const cRight = TableOps.mutateTableStructure(tbl, 1, 0, 'col-right', mockDoc);
+    assert.strictEqual(cRight.targetCol, 1);
+    assert.strictEqual(TableOps.getRowCells(TableOps.getDirectRows(tbl)[0]).length, 3);
+    assert.strictEqual(TableOps.getRowCells(TableOps.getDirectRows(tbl)[0])[1].tagName, 'TH');
+    assert.strictEqual(TableOps.getRowCells(TableOps.getDirectRows(tbl)[1])[1].tagName, 'TD');
+
+    // toggle-header demotes <th> to <td> and removes empty <thead>, then promotes back
+    TableOps.mutateTableStructure(tbl, 0, 0, 'toggle-header', mockDoc);
+    assert.strictEqual(TableOps.hasHeaderRow(tbl), false);
+    TableOps.mutateTableStructure(tbl, 0, 0, 'toggle-header', mockDoc);
+    assert.strictEqual(TableOps.hasHeaderRow(tbl), true);
   } finally {
     console.warn = origWarn;
   }
-  return 7;
+  return 9;
 }
 
 if (require.main === module) {

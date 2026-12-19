@@ -55,8 +55,13 @@ const PRODUCTION_FILES = [
   'cropper.min.css',
   'cropper.min.js',
   'icons/icon16.png',
+  'icons/icon32.png',
   'icons/icon48.png',
-  'icons/icon128.png'
+  'icons/icon128.png',
+  'icons/icon16-dark.png',
+  'icons/icon32-dark.png',
+  'icons/icon48-dark.png',
+  'icons/icon128-dark.png'
 ];
 
 // Standard CRC32 table for ZIP archive creation
@@ -187,6 +192,7 @@ function runPrePublishChecks() {
 
   let lastPublished = null;
   let publishedBaseline = null;
+  let preReleaseReminders = [];
   if (fs.existsSync(CONFIG_PATH)) {
     try {
       const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
@@ -195,6 +201,9 @@ function runPrePublishChecks() {
       }
       if (cfg.publishedBaseline && typeof cfg.publishedBaseline === 'object') {
         publishedBaseline = cfg.publishedBaseline;
+      }
+      if (Array.isArray(cfg.preReleaseReminders)) {
+        preReleaseReminders = cfg.preReleaseReminders;
       }
     } catch {}
   }
@@ -315,9 +324,15 @@ function runPrePublishChecks() {
   console.log(` 📦 Packaged CWS Archive : ${zipFullPath}`);
   console.log(` 📏 Archive Size         : ${kb} KB (${entries.length} files, zero dev bloat)`);
   if (manifest.version_name && /canary|alpha|beta|rc|dev/i.test(manifest.version_name)) {
+    const targetVer = (manifest.version_name.match(/^(\d+\.\d+(?:\.\d+)?)-/) || [])[1] || 'next';
     console.log(` 💡 Canary Build Note    : Numeric version is ${manifest.version} (< next minor release).`);
     console.log(`    When ready for public CWS release, promote cleanly via:`);
-    console.log(`    node dev-tester/bump-version.js release 6.1`);
+    console.log(`    node dev-tester/bump-version.js release ${targetVer}`);
+  }
+  if (preReleaseReminders.length > 0) {
+    for (const note of preReleaseReminders) {
+      console.log(` 🎨 Pre-Release Reminder : ${note}`);
+    }
   }
   console.log('======================================================================');
 }

@@ -4,7 +4,7 @@
   "browserInstallDir": "%LOCALAPPDATA%\\Snowcow-Dev-Tester\\chrome",
   "chromeExecutable": "",
   "serviceNowStartUrl": "",
-  "lastPublishedCwsVersion": "6.1",
+  "lastPublishedCwsVersion": "6.2",
   "publishedBaseline": {
     "permissions": [
       "sidePanel",
@@ -20,5 +20,6 @@
     "content_script_matches": [
       "*://*.service-now.com/*"
     ]
-  }
+  },
+  "preReleaseReminders": []
 }

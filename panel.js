@@ -220,6 +220,249 @@ const SnowcowSync = (() => {
 })();
 globalThis.SnowcowSync = SnowcowSync;
 
+// Pure HTML Table Builder & Structural Row/Column/Header Mutation Engine
+const SnowcowTableOps = (() => {
+  function buildTableHtml(rowsInput, colsInput, withHeader = true, markerAttr = '') {
+    const rows = Math.max(1, Math.min(20, Number(rowsInput) || 3));
+    const cols = Math.max(1, Math.min(12, Number(colsInput) || 3));
+    const attr = markerAttr ? ` ${markerAttr}` : '';
+
+    let html = `<table${attr}>`;
+    if (withHeader) {
+      html += '<thead><tr>';
+      for (let c = 0; c < cols; c++) html += '<th><br></th>';
+      html += '</tr></thead>';
+      const bodyRows = rows - 1;
+      if (bodyRows > 0) {
+        html += '<tbody>';
+        for (let r = 0; r < bodyRows; r++) {
+          html += '<tr>';
+          for (let c = 0; c < cols; c++) html += '<td><br></td>';
+          html += '</tr>';
+        }
+        html += '</tbody>';
+      }
+    } else {
+      html += '<tbody>';
+      for (let r = 0; r < rows; r++) {
+        html += '<tr>';
+        for (let c = 0; c < cols; c++) html += '<td><br></td>';
+        html += '</tr>';
+      }
+      html += '</tbody>';
+    }
+    html += '</table>';
+    return html;
+  }
+
+  function getDirectRows(tableEl) {
+    if (!tableEl || !tableEl.children) return [];
+    const rows = [];
+    for (const child of Array.from(tableEl.children)) {
+      const tag = child.tagName ? child.tagName.toUpperCase() : '';
+      if (tag === 'TR') {
+        rows.push(child);
+      } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
+        for (const sub of Array.from(child.children)) {
+          if (sub.tagName && sub.tagName.toUpperCase() === 'TR') {
+            rows.push(sub);
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
+  function getRowCells(trEl) {
+    if (!trEl || !trEl.children) return [];
+    return Array.from(trEl.children).filter(c => {
+      const t = c.tagName ? c.tagName.toUpperCase() : '';
+      return t === 'TD' || t === 'TH';
+    });
+  }
+
+  function hasHeaderRow(tableEl) {
+    const rows = getDirectRows(tableEl);
+    if (rows.length === 0) return false;
+    const first = rows[0];
+    const parentTag = first.parentElement && first.parentElement.tagName
+      ? first.parentElement.tagName.toUpperCase()
+      : '';
+    if (parentTag === 'THEAD') return true;
+    return getRowCells(first).some(c => c.tagName.toUpperCase() === 'TH');
+  }
+
+  function ensureSection(tableEl, sectionTagUpper, ownerDoc) {
+    for (const child of Array.from(tableEl.children)) {
+      if (child.tagName && child.tagName.toUpperCase() === sectionTagUpper) {
+        return child;
+      }
+    }
+    const sec = ownerDoc.createElement(sectionTagUpper.toLowerCase());
+    if (sectionTagUpper === 'THEAD') {
+      tableEl.insertBefore(sec, tableEl.firstChild || null);
+    } else {
+      tableEl.appendChild(sec);
+    }
+    return sec;
+  }
+
+  function makeRow(colCount, cellTagLower, ownerDoc) {
+    const tr = ownerDoc.createElement('tr');
+    for (let c = 0; c < colCount; c++) {
+      const cell = ownerDoc.createElement(cellTagLower);
+      cell.innerHTML = '<br>';
+      tr.appendChild(cell);
+    }
+    return tr;
+  }
+
+  function mutateTableStructure(tableEl, rowIdxInput, colIdxInput, action, ownerDoc, opts = {}) {
+    const rows = getDirectRows(tableEl);
+    if (rows.length === 0) {
+      return { deletedTable: true, targetRow: 0, targetCol: 0 };
+    }
+
+    const rowIdx = Math.max(0, Math.min(rows.length - 1, Number(rowIdxInput) || 0));
+    const colCount = Math.max(1, ...rows.map(r => getRowCells(r).length));
+    const colIdx = Math.max(0, Math.min(colCount - 1, Number(colIdxInput) || 0));
+    const targetTr = rows[rowIdx];
+    const parentSec = targetTr.parentElement;
+    const isInThead = Boolean(parentSec && parentSec.tagName && parentSec.tagName.toUpperCase() === 'THEAD');
+
+    if (action === 'table-delete') {
+      return { deletedTable: true, targetRow: 0, targetCol: 0 };
+    }
+
+    if (action === 'row-above') {
+      if (isInThead) {
+        // Convert existing header row into normal body row if inserting above, or insert data row above in thead?
+        // Promoting a new header row above while demoting or inserting a body row: keep header at top by inserting new header row or body row
+        const newTr = makeRow(colCount, 'th', ownerDoc);
+        parentSec.insertBefore(newTr, targetTr);
+        return { deletedTable: false, targetRow: rowIdx, targetCol: colIdx };
+      }
+      const newTr = makeRow(colCount, 'td', ownerDoc);
+      parentSec.insertBefore(newTr, targetTr);
+      return { deletedTable: false, targetRow: rowIdx, targetCol: colIdx };
+    }
+
+    if (action === 'row-below') {
+      const newTr = makeRow(colCount, 'td', ownerDoc);
+      if (isInThead) {
+        const tbody = ensureSection(tableEl, 'TBODY', ownerDoc);
+        tbody.insertBefore(newTr, tbody.firstChild || null);
+      } else {
+        parentSec.insertBefore(newTr, targetTr.nextSibling || null);
+      }
+      return {
+        deletedTable: false,
+        targetRow: rowIdx + 1,
+        targetCol: opts.focusFirstCol ? 0 : colIdx
+      };
+    }
+
+    if (action === 'row-delete') {
+      if (rows.length <= 1) {
+        return { deletedTable: true, targetRow: 0, targetCol: 0 };
+      }
+      targetTr.remove();
+      if (parentSec && parentSec !== tableEl && getDirectRows(tableEl).length > 0 && parentSec.children.length === 0) {
+        parentSec.remove();
+      }
+      return {
+        deletedTable: false,
+        targetRow: Math.min(rowIdx, rows.length - 2),
+        targetCol: colIdx
+      };
+    }
+
+    if (action === 'col-left' || action === 'col-right') {
+      const insertAt = action === 'col-left' ? colIdx : colIdx + 1;
+      for (const r of rows) {
+        const rCells = getRowCells(r);
+        const rInThead = r.parentElement && r.parentElement.tagName && r.parentElement.tagName.toUpperCase() === 'THEAD';
+        const allTh = rCells.length > 0 && rCells.every(c => c.tagName.toUpperCase() === 'TH');
+        const cellTag = (rInThead || allTh) ? 'th' : 'td';
+        const cell = ownerDoc.createElement(cellTag);
+        cell.innerHTML = '<br>';
+        if (insertAt < rCells.length) {
+          r.insertBefore(cell, rCells[insertAt]);
+        } else {
+          r.appendChild(cell);
+        }
+      }
+      return { deletedTable: false, targetRow: rowIdx, targetCol: insertAt };
+    }
+
+    if (action === 'col-delete') {
+      if (colCount <= 1) {
+        return { deletedTable: true, targetRow: 0, targetCol: 0 };
+      }
+      for (const r of rows) {
+        const rCells = getRowCells(r);
+        if (rCells.length > 0) {
+          const victim = rCells[Math.min(colIdx, rCells.length - 1)];
+          if (victim) victim.remove();
+        }
+      }
+      return {
+        deletedTable: false,
+        targetRow: rowIdx,
+        targetCol: Math.min(colIdx, colCount - 2)
+      };
+    }
+
+    if (action === 'toggle-header') {
+      const firstRow = rows[0];
+      const currentlyHeader = hasHeaderRow(tableEl);
+      const firstCells = getRowCells(firstRow);
+
+      if (currentlyHeader) {
+        for (const c of firstCells) {
+          if (c.tagName.toUpperCase() === 'TH') {
+            const td = ownerDoc.createElement('td');
+            td.innerHTML = c.innerHTML || '<br>';
+            firstRow.replaceChild(td, c);
+          }
+        }
+        const oldParent = firstRow.parentElement;
+        if (oldParent && oldParent.tagName && oldParent.tagName.toUpperCase() === 'THEAD') {
+          const tbody = ensureSection(tableEl, 'TBODY', ownerDoc);
+          tbody.insertBefore(firstRow, tbody.firstChild || null);
+          if (oldParent.children.length === 0) oldParent.remove();
+        }
+      } else {
+        for (const c of firstCells) {
+          if (c.tagName.toUpperCase() === 'TD') {
+            const th = ownerDoc.createElement('th');
+            th.innerHTML = c.innerHTML || '<br>';
+            firstRow.replaceChild(th, c);
+          }
+        }
+        const oldParent = firstRow.parentElement;
+        const thead = ensureSection(tableEl, 'THEAD', ownerDoc);
+        thead.appendChild(firstRow);
+        if (oldParent && oldParent !== tableEl && oldParent !== thead && oldParent.children.length === 0) {
+          oldParent.remove();
+        }
+      }
+      return { deletedTable: false, targetRow: rowIdx, targetCol: colIdx };
+    }
+
+    return { deletedTable: false, targetRow: rowIdx, targetCol: colIdx };
+  }
+
+  return {
+    buildTableHtml,
+    getDirectRows,
+    getRowCells,
+    hasHeaderRow,
+    mutateTableStructure
+  };
+})();
+globalThis.SnowcowTableOps = SnowcowTableOps;
+
 document.addEventListener('DOMContentLoaded', () => {
   const editor = document.getElementById('editor');
   const statWords = document.getElementById('stat-words');
@@ -240,7 +483,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const chkDontWarnExpand = document.getElementById('chk-dont-warn-expand');
   const btnCleanStyles = document.getElementById('btn-clean-styles');
   const btnInlineCode = document.getElementById('btn-inline-code');
+  const tablePickerWrap = document.getElementById('table-picker-wrap');
   const btnInsertTable = document.getElementById('btn-insert-table');
+  const tableGridPopover = document.getElementById('table-grid-popover');
+  const tablePickerLabel = document.getElementById('table-picker-label');
+  const chkTablePickerHeader = document.getElementById('chk-table-picker-header');
+  const tablePickerGrid = document.getElementById('table-picker-grid');
+  const tableContextBar = document.getElementById('table-context-bar');
+  const tableCtxBadge = document.getElementById('table-ctx-badge');
+  const btnTableToggleHdr = document.getElementById('btn-table-toggle-hdr');
   const btnSwapFields = document.getElementById('btn-swap-fields');
   const btnCopyWnToCm = document.getElementById('btn-copy-wn-to-cm');
   const btnCopyCmToWn = document.getElementById('btn-copy-cm-to-wn');
@@ -317,15 +568,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnDisconnectSyncFolder = document.getElementById('btn-disconnect-sync-folder');
   const selectDefaultMaxDim = document.getElementById('select-default-max-dim');
   const selectDefaultQuality = document.getElementById('select-default-quality');
+  const chkAutolinkTickets = document.getElementById('chk-autolink-tickets');
+  const wrapAutolinkPrefixes = document.getElementById('wrap-autolink-prefixes');
+  const inputAutolinkPrefixes = document.getElementById('input-autolink-prefixes');
+  const btnResetAutolinkPrefixes = document.getElementById('btn-reset-autolink-prefixes');
   const btnOpenChromeAppearance = document.getElementById('btn-open-chrome-appearance');
   const btnResetSuppressedWarnings = document.getElementById('btn-reset-suppressed-warnings');
 
   // Settings & Sync State
+  const DEFAULT_AUTOLINK_PREFIXES = 'INC, RITM, REQ, SCTASK, CHG, PRB, TASK, CTASK, PTASK, IMS';
   let syncDirectoryHandle = null;
   let syncFolderName = '';
   let appSettings = {
     defaultMaxDimension: 1200,
-    defaultCompressionQuality: 0.80
+    defaultCompressionQuality: 0.80,
+    autoLinkTickets: true,
+    autoLinkPrefixes: DEFAULT_AUTOLINK_PREFIXES
   };
 
   // Templates & Snippets Elements
@@ -511,8 +769,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (result.snowcow_settings) {
       appSettings = { ...appSettings, ...result.snowcow_settings };
-      if (selectDefaultMaxDim) selectDefaultMaxDim.value = appSettings.defaultMaxDimension;
-      if (selectDefaultQuality) selectDefaultQuality.value = appSettings.defaultCompressionQuality;
+    }
+    if (selectDefaultMaxDim) selectDefaultMaxDim.value = appSettings.defaultMaxDimension;
+    if (selectDefaultQuality) {
+      const qNum = Number(appSettings.defaultCompressionQuality) || 0.80;
+      selectDefaultQuality.value = (qNum > 1 ? qNum / 100 : qNum).toFixed(2);
+    }
+    if (chkAutolinkTickets) {
+      chkAutolinkTickets.checked = appSettings.autoLinkTickets !== false;
+    }
+    if (inputAutolinkPrefixes) {
+      inputAutolinkPrefixes.value = appSettings.autoLinkPrefixes || DEFAULT_AUTOLINK_PREFIXES;
+    }
+    if (wrapAutolinkPrefixes) {
+      wrapAutolinkPrefixes.classList.toggle('disabled-group', appSettings.autoLinkTickets === false);
     }
 
     if (result.snowcow_image_gallery) {
@@ -777,6 +1047,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 2. Escape key cancels active crop first if cropping, else closes open menus/modals
     if (e.key === 'Escape') {
+      if (isTableGridPopoverOpen()) {
+        e.preventDefault();
+        closeTableGridPopover();
+        editor.focus();
+        return;
+      }
       if (isRecoverHistoryMenuOpen()) {
         e.preventDefault();
         closeRecoverHistoryMenu();
@@ -1632,28 +1908,323 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  // Table Insertion
-  btnInsertTable.addEventListener('click', () => {
-    const tableHtml = `
-      <table>
-        <thead>
-          <tr><th>Item</th><th>Status</th><th>Notes</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>1</td><td>Active</td><td>Details</td></tr>
-          <tr><td>2</td><td>Pending</td><td>Details</td></tr>
-        </tbody>
-      </table><p><br></p>
-    `;
-    document.execCommand('insertHTML', false, tableHtml);
-    editor.focus();
-    updateStats();
+  // ==========================================================================
+  // Interactive Table Builder (6×6 Grid Picker) & Contextual Row/Col Controls
+  // ==========================================================================
 
+  const TABLE_GRID_MAX_ROWS = 6;
+  const TABLE_GRID_MAX_COLS = 6;
+  let pickerHoverRows = 3;
+  let pickerHoverCols = 3;
+  let savedTableInsertRange = null;
+  let activeTableState = null;
+
+  function isTableGridPopoverOpen() {
+    return Boolean(tableGridPopover && !tableGridPopover.classList.contains('hidden'));
+  }
+
+  function positionTableGridPopover() {
+    if (!tableGridPopover || !btnInsertTable) return;
+    const rect = btnInsertTable.getBoundingClientRect();
+    const popWidth = 176;
+    const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - popWidth - 8));
+    tableGridPopover.style.left = `${Math.round(clampedLeft)}px`;
+    tableGridPopover.style.top = `${Math.round(rect.bottom + 6)}px`;
+  }
+
+  function updateTablePickerHighlight(rows, cols) {
+    pickerHoverRows = rows;
+    pickerHoverCols = cols;
+    const withHdr = chkTablePickerHeader ? chkTablePickerHeader.checked : true;
+    if (tablePickerLabel) {
+      tablePickerLabel.textContent = `${rows} × ${cols} Table`;
+    }
+    if (!tablePickerGrid) return;
+    const cells = tablePickerGrid.querySelectorAll('.table-grid-cell');
+    cells.forEach((cell) => {
+      const r = Number(cell.dataset.row);
+      const c = Number(cell.dataset.col);
+      const active = r <= rows && c <= cols;
+      cell.classList.toggle('highlighted', active);
+      cell.classList.toggle('header-row', withHdr && r === 1);
+    });
+  }
+
+  function initTablePickerGrid() {
+    if (!tablePickerGrid) return;
+    tablePickerGrid.innerHTML = '';
+    for (let r = 1; r <= TABLE_GRID_MAX_ROWS; r++) {
+      for (let c = 1; c <= TABLE_GRID_MAX_COLS; c++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'table-grid-cell';
+        btn.dataset.row = String(r);
+        btn.dataset.col = String(c);
+        btn.title = `Insert ${r} × ${c} table`;
+        btn.addEventListener('mouseenter', () => updateTablePickerHighlight(r, c));
+        btn.addEventListener('focus', () => updateTablePickerHighlight(r, c));
+        btn.addEventListener('mousedown', (e) => e.preventDefault());
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          insertCustomTableIntoEditor(r, c, chkTablePickerHeader ? chkTablePickerHeader.checked : true);
+        });
+        tablePickerGrid.appendChild(btn);
+      }
+    }
+    updateTablePickerHighlight(3, 3);
+  }
+
+  function openTableGridPopover() {
+    if (!tableGridPopover) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+      savedTableInsertRange = sel.getRangeAt(0).cloneRange();
+    } else {
+      savedTableInsertRange = null;
+    }
+    updateTablePickerHighlight(3, 3);
+    tableGridPopover.classList.remove('hidden');
+    positionTableGridPopover();
+    if (btnInsertTable) {
+      btnInsertTable.classList.add('active');
+      btnInsertTable.setAttribute('aria-expanded', 'true');
+    }
+  }
+
+  function closeTableGridPopover() {
+    if (tableGridPopover) tableGridPopover.classList.add('hidden');
+    if (btnInsertTable) {
+      btnInsertTable.classList.remove('active');
+      btnInsertTable.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function focusTableCellAt(tableEl, targetRowIdx, targetColIdx) {
+    if (!tableEl || !tableEl.isConnected) return;
+    const rows = SnowcowTableOps.getDirectRows(tableEl);
+    if (rows.length === 0) return;
+    const rIdx = Math.max(0, Math.min(rows.length - 1, targetRowIdx));
+    const cells = SnowcowTableOps.getRowCells(rows[rIdx]);
+    if (cells.length === 0) return;
+    const cIdx = Math.max(0, Math.min(cells.length - 1, targetColIdx));
+    const cell = cells[cIdx];
+
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    // Collapse at start if empty placeholder <br>, else at end of existing cell text
+    const isEmptyCell = (cell.textContent || '').trim() === '' && !cell.querySelector('img');
+    range.collapse(isEmptyCell);
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    updateTableContextBar();
+  }
+
+  function syncEditorAfterTableEdit() {
+    updateStats();
     const draft = getTicketDraft(currentTicketId);
-    draft[currentTargetField] = editor.innerHTML;
+    draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
     draft.lastUpdated = Date.now();
     saveDraftsDebounced();
     pushToServiceNowDebounced();
+  }
+
+  function insertCustomTableIntoEditor(rows, cols, withHeader) {
+    closeTableGridPopover();
+    editor.focus();
+    const sel = window.getSelection();
+    if (savedTableInsertRange && sel && savedTableInsertRange.startContainer.isConnected && editor.contains(savedTableInsertRange.startContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(savedTableInsertRange);
+    }
+
+    const tableHtml = SnowcowTableOps.buildTableHtml(rows, cols, withHeader, 'data-snowcow-new="1"') + '<p><br></p>';
+    document.execCommand('insertHTML', false, tableHtml);
+
+    const inserted = editor.querySelector('table[data-snowcow-new="1"]');
+    if (inserted) {
+      inserted.removeAttribute('data-snowcow-new');
+      focusTableCellAt(inserted, 0, 0);
+    }
+    syncEditorAfterTableEdit();
+  }
+
+  function detectActiveEditorTableState() {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    const node = sel.anchorNode;
+    if (!node) return null;
+    const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (!el || !editor.contains(el)) return null;
+    const cell = el.closest('td, th');
+    if (!cell || !editor.contains(cell)) return null;
+    const table = cell.closest('table');
+    if (!table || !editor.contains(table)) return null;
+
+    const rows = SnowcowTableOps.getDirectRows(table);
+    const tr = cell.parentElement;
+    const rowIdx = Math.max(0, rows.indexOf(tr));
+    const cells = SnowcowTableOps.getRowCells(tr);
+    const colIdx = Math.max(0, cells.indexOf(cell));
+    return { table, cell, rowIdx, colIdx };
+  }
+
+  function updateTableContextBar() {
+    if (!tableContextBar) return;
+    const detected = detectActiveEditorTableState();
+    if (detected) {
+      activeTableState = detected;
+      if (tableCtxBadge) {
+        tableCtxBadge.textContent = `⊞ R${detected.rowIdx + 1}·C${detected.colIdx + 1}`;
+      }
+      if (btnTableToggleHdr) {
+        const hasHdr = SnowcowTableOps.hasHeaderRow(detected.table);
+        btnTableToggleHdr.classList.toggle('active', hasHdr);
+      }
+      tableContextBar.classList.remove('hidden');
+    } else {
+      activeTableState = null;
+      tableContextBar.classList.add('hidden');
+    }
+  }
+
+  function performTableAction(action, opts = {}) {
+    const state = detectActiveEditorTableState() || activeTableState;
+    if (!state || !state.table || !state.table.isConnected || !editor.contains(state.table)) {
+      updateTableContextBar();
+      return;
+    }
+
+    const { table, rowIdx, colIdx } = state;
+    const clone = table.cloneNode(true);
+    const res = SnowcowTableOps.mutateTableStructure(clone, rowIdx, colIdx, action, document, opts);
+
+    editor.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const tableRange = document.createRange();
+    tableRange.selectNode(table);
+    sel.removeAllRanges();
+    sel.addRange(tableRange);
+
+    if (res.deletedTable) {
+      document.execCommand('delete', false, null);
+      ensureEditorParagraph();
+      activeTableState = null;
+      updateTableContextBar();
+      syncEditorAfterTableEdit();
+      return;
+    }
+
+    clone.setAttribute('data-snowcow-mutated', '1');
+    const replaced = document.execCommand('insertHTML', false, clone.outerHTML);
+    let liveTable = editor.querySelector('table[data-snowcow-mutated="1"]');
+    if (!replaced && !liveTable && table.isConnected) {
+      table.replaceWith(clone);
+      liveTable = clone;
+    }
+    if (liveTable) {
+      liveTable.removeAttribute('data-snowcow-mutated');
+      focusTableCellAt(liveTable, res.targetRow, res.targetCol);
+    } else {
+      updateTableContextBar();
+    }
+    syncEditorAfterTableEdit();
+  }
+
+  initTablePickerGrid();
+
+  if (chkTablePickerHeader) {
+    chkTablePickerHeader.addEventListener('change', () => {
+      updateTablePickerHighlight(pickerHoverRows, pickerHoverCols);
+    });
+  }
+
+  if (btnInsertTable) {
+    btnInsertTable.addEventListener('mousedown', (e) => {
+      // Preserve current editor caret selection before opening popover
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+        savedTableInsertRange = sel.getRangeAt(0).cloneRange();
+      }
+      e.preventDefault();
+    });
+    btnInsertTable.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isTableGridPopoverOpen()) {
+        closeTableGridPopover();
+      } else {
+        openTableGridPopover();
+      }
+    });
+  }
+
+  if (tableContextBar) {
+    tableContextBar.addEventListener('mousedown', (e) => {
+      // Keep selection anchored inside the active table cell
+      e.preventDefault();
+    });
+    tableContextBar.querySelectorAll('[data-table-action]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        performTableAction(btn.dataset.tableAction);
+      });
+    });
+  }
+
+  // Tab / Shift+Tab cell navigation inside tables (Tab on last cell appends a new row)
+  editor.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const state = detectActiveEditorTableState();
+    if (!state) return;
+
+    e.preventDefault();
+    const rows = SnowcowTableOps.getDirectRows(state.table);
+    const orderedCells = [];
+    rows.forEach((r, rIdx) => {
+      SnowcowTableOps.getRowCells(r).forEach((c, cIdx) => {
+        orderedCells.push({ cell: c, rIdx, cIdx });
+      });
+    });
+    const curFlatIdx = orderedCells.findIndex(item => item.cell === state.cell);
+    if (curFlatIdx === -1) return;
+
+    if (!e.shiftKey) {
+      if (curFlatIdx < orderedCells.length - 1) {
+        const next = orderedCells[curFlatIdx + 1];
+        focusTableCellAt(state.table, next.rIdx, next.cIdx);
+      } else {
+        performTableAction('row-below', { focusFirstCol: true });
+      }
+    } else if (curFlatIdx > 0) {
+      const prev = orderedCells[curFlatIdx - 1];
+      focusTableCellAt(state.table, prev.rIdx, prev.cIdx);
+    }
+  });
+
+  document.addEventListener('selectionchange', () => {
+    updateTableContextBar();
+  });
+
+  editor.addEventListener('input', () => {
+    updateTableContextBar();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (isTableGridPopoverOpen() && tablePickerWrap && !tablePickerWrap.contains(e.target)) {
+      closeTableGridPopover();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (isTableGridPopoverOpen()) {
+      positionTableGridPopover();
+    }
   });
 
   // ==========================================================================
@@ -3304,7 +3875,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (overlayNonSn) overlayNonSn.classList.add('hidden');
         ticketBadge.className = 'ticket-status connected';
 
-        const ticketNumMatch = title.match(/\b([A-Z]{2,6}\d{6,8})\b/i) || url.match(/\b([A-Z]{2,6}\d{6,8})\b/i);
+        const ticketNumMatch = title.match(/\b([A-Z]{2,10}\d{6,10})\b/i) || url.match(/\b([A-Z]{2,10}\d{6,10})\b/i);
 
         let detectedTicketId = '_unassigned';
         let label = 'ServiceNow Active';
@@ -3314,6 +3885,8 @@ document.addEventListener('DOMContentLoaded', () => {
           label = `${detectedTicketId} Active`;
         } else if (url.includes('sc_req_item.do')) {
           label = 'RITM Active';
+        } else if (url.includes('sc_request.do')) {
+          label = 'Request Active';
         } else if (url.includes('incident.do')) {
           label = 'Incident Active';
         } else if (url.includes('sc_task.do')) {
@@ -3799,6 +4372,55 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // Ticket Auto-Linker Settings listeners
+  function normalizePrefixListInput(rawStr) {
+    const seen = new Set();
+    const out = [];
+    for (const part of String(rawStr || '').split(/[,;\s]+/)) {
+      const clean = part.trim().toUpperCase();
+      if (/^[A-Z][A-Z0-9]{1,9}$/.test(clean) && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+    return out.length > 0 ? out.join(', ') : DEFAULT_AUTOLINK_PREFIXES;
+  }
+
+  if (chkAutolinkTickets) {
+    chkAutolinkTickets.addEventListener('change', () => {
+      appSettings.autoLinkTickets = chkAutolinkTickets.checked;
+      if (wrapAutolinkPrefixes) {
+        wrapAutolinkPrefixes.classList.toggle('disabled-group', !chkAutolinkTickets.checked);
+      }
+      chrome.storage.local.set({ snowcow_settings: appSettings });
+      showToast(
+        chkAutolinkTickets.checked
+          ? 'Ticket auto-linking enabled on ServiceNow notes & comments'
+          : 'Ticket auto-linking disabled (restored plain text)',
+        'info'
+      );
+    });
+  }
+
+  if (inputAutolinkPrefixes) {
+    inputAutolinkPrefixes.addEventListener('change', () => {
+      const formatted = normalizePrefixListInput(inputAutolinkPrefixes.value);
+      inputAutolinkPrefixes.value = formatted;
+      appSettings.autoLinkPrefixes = formatted;
+      chrome.storage.local.set({ snowcow_settings: appSettings });
+      showToast('Updated recognized ticket prefixes', 'success');
+    });
+  }
+
+  if (btnResetAutolinkPrefixes) {
+    btnResetAutolinkPrefixes.addEventListener('click', () => {
+      appSettings.autoLinkPrefixes = DEFAULT_AUTOLINK_PREFIXES;
+      if (inputAutolinkPrefixes) inputAutolinkPrefixes.value = DEFAULT_AUTOLINK_PREFIXES;
+      chrome.storage.local.set({ snowcow_settings: appSettings });
+      showToast('Restored default ServiceNow ticket prefixes', 'info');
+    });
+  }
+
   // Image Defaults listeners
   if (selectDefaultMaxDim) {
     selectDefaultMaxDim.addEventListener('change', () => {
@@ -3864,5 +4486,17 @@ document.addEventListener('DOMContentLoaded', () => {
     toastTimer = setTimeout(() => {
       toast.classList.remove('show');
     }, 3000);
+  }
+
+  // Sync OS/browser light vs. dark theme so toolbar icon uses black border on light themes
+  if (typeof window.matchMedia === 'function' && typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    const reportTheme = () => {
+      chrome.runtime.sendMessage({ action: 'SYNC_COLOR_SCHEME', isDark: Boolean(darkMq.matches) }).catch(() => {});
+    };
+    reportTheme();
+    if (typeof darkMq.addEventListener === 'function') {
+      darkMq.addEventListener('change', reportTheme);
+    }
   }
 });
