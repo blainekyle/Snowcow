@@ -1,5 +1,9 @@
 # Snowcow Feature Roadmap & Known QoL Hit-List
 
+## Shipped in v6.3.1
+- **Paste-Time HTML Hygiene & Web/Forum/Chatbot/KB Sanitizer Hardening**: On-paste rich HTML normalization (`cleanPastedHtml` via `execCommand('insertHTML')` for native `Ctrl+Z` undo), context-aware `<form>` unwrapping vs. newsletter widget removal, ad/promo/code-toolbar/chatbot-citation scrubbing, `<details><summary>` spoiler heading rescue, non-portable relative/`blob:`/`file:` URL protection, and literal `[/code]` escaping (`&#91;/code&#93;`).
+- **Editor-First Post Recovery & Single-Input Stream Support**: `SN_FIELD_CLEARED_OR_POSTED` snapshots Snowcow's live `#editor` / per-ticket draft buffer first (archiving both if ServiceNow's field differed), auto-archives displaced local drafts on tab switch, and supports ServiceNow UI16 single-input `#activity-stream-textarea`.
+
 ## Shipped in v6.3
 - **Scoped ServiceNow Ticket Number Auto-Linker (Page DOM)**: Default-ON toggle in Settings (`autoLinkTickets` + customizable `autoLinkPrefixes`) that linkifies plain-text ticket references (`INC`, `RITM`, `REQ`, `SCTASK`, `CHG`, `PRB`, `TASK`, `CTASK`, `PTASK`, `IMS`, 6–10 digits) strictly inside posted comments, work notes, and non-form HTML (`<sn-html-content-wrapper>` Shadow DOM + light DOM, skipping ticket form fields, compose inputs, and the currently open ticket) to open in Full Agent Shell (`/nav_to.do?uri=...`) in a new tab, with live `MutationObserver` lazy-stream support and instant plain-text unwrap on toggle-off.
 - **Interactive Table Builder & Contextual Row/Column Controls**: `6×6` visual dimension picker on `⊞` (with optional header row), docked contextual table toolbar (`↑+ Row`, `Row ↓+`, `− Row`, `← + Col`, `Col → +`, `− Col`, `Hdr` toggle, `🗑️` Delete Table) with native `Ctrl+Z` undo preservation, and `Tab` / `Shift+Tab` cell navigation (auto-appending a row on `Tab` from the last cell).

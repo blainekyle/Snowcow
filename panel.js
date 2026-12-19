@@ -1245,7 +1245,9 @@ document.addEventListener('DOMContentLoaded', () => {
     pullFieldFromActiveTab(newTarget, (ticketData) => {
       let needsForwardPush = false;
       if (ticketData && ticketData.hasContent) {
-        draft[newTarget] = normalizeIncomingHtml(ticketData.html);
+        const incomingNorm = normalizeIncomingHtml(ticketData.html);
+        archiveDisplacedDraftIfDifferent(currentTicketId, newTarget, draft[newTarget], incomingNorm);
+        draft[newTarget] = incomingNorm;
       } else if (lastPost && lastPost.ticketId === currentTicketId && lastPost.field === newTarget && draft[newTarget] === lastPost.html) {
         draft[newTarget] = '';
       } else if (draft[newTarget]) {
@@ -1612,6 +1614,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  function archiveDisplacedDraftIfDifferent(ticketId, fieldName, existingHtml, incomingNormalizedHtml) {
+    if (!existingHtml || isContentEmpty(existingHtml)) return;
+    const normExisting = (normalizeIncomingHtml(existingHtml) || existingHtml).trim();
+    const normIncoming = (incomingNormalizedHtml || '').trim();
+    if (normExisting && normExisting !== normIncoming) {
+      pushToPostHistory({
+        ticketId: ticketId || currentTicketId,
+        field: fieldName,
+        html: normExisting,
+        reason: 'Archived'
+      });
+    }
+  }
+
   // Pull both fields from ServiceNow for the active ticket
   function pullAllFieldsFromActiveTab() {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -1626,7 +1642,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
           if (response.workNotes) {
             if (response.workNotes.hasContent) {
-              draft.work_notes = normalizeIncomingHtml(response.workNotes.html);
+              const incomingWn = normalizeIncomingHtml(response.workNotes.html);
+              archiveDisplacedDraftIfDifferent(resTicket, 'work_notes', draft.work_notes, incomingWn);
+              draft.work_notes = incomingWn;
               updated = true;
             } else if (lastPost && lastPost.ticketId === resTicket && lastPost.field === 'work_notes' && draft.work_notes === lastPost.html) {
               draft.work_notes = '';
@@ -1635,7 +1653,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
           if (response.comments) {
             if (response.comments.hasContent) {
-              draft.comments = normalizeIncomingHtml(response.comments.html);
+              const incomingCm = normalizeIncomingHtml(response.comments.html);
+              archiveDisplacedDraftIfDifferent(resTicket, 'comments', draft.comments, incomingCm);
+              draft.comments = incomingCm;
               updated = true;
             } else if (lastPost && lastPost.ticketId === resTicket && lastPost.field === 'comments' && draft.comments === lastPost.html) {
               draft.comments = '';
@@ -2505,22 +2525,67 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // Non-image paste: allow native paste to complete first (Undo step 1), then auto-convert
-    // newly pasted bare http(s) URLs to self-links in a discrete Undo step (Undo step 2).
-    const clipboardText = (e.clipboardData || window.clipboardData)?.getData('text/plain') || '';
-    if (!/https?:\/\//i.test(clipboardText)) return;
+    // Non-image paste:
+    // 1. Snapshot existing text nodes prior to paste so Step 2 URL auto-linking only touches newly pasted text.
+    // 2. If clipboard carries rich HTML (from web articles, forums, chatbots, KBs, or Office) and cursor is not
+    //    inside <code>/<pre>, clean it immediately via SnowcowHtml.cleanPastedHtml + execCommand('insertHTML')
+    //    (Undo step 1) so editor DOM matches [code] export 1:1 with zero hidden <form>/ad/toolbar wrappers.
+    // 3. Auto-convert newly pasted bare http(s) URLs to self-links in a discrete macrotask (Undo step 2).
+    const clipData = e.clipboardData || window.clipboardData;
+    const clipboardHtml = clipData?.getData('text/html') || '';
+    const clipboardText = clipData?.getData('text/plain') || '';
 
     const selBefore = window.getSelection();
-    if (selBefore && selBefore.rangeCount > 0 && isInsideExcludedLinkContext(selBefore.anchorNode, editor)) {
+    const anchorBefore = selBefore && selBefore.rangeCount > 0 ? selBefore.anchorNode : null;
+    const anchorElBefore = anchorBefore
+      ? (anchorBefore.nodeType === Node.ELEMENT_NODE ? anchorBefore : anchorBefore.parentElement)
+      : null;
+    const insideCodeOrPre = Boolean(anchorElBefore && editor.contains(anchorElBefore) && anchorElBefore.closest('code, pre'));
+
+    const prePasteTextMap = new Map();
+    if (/https?:\/\//i.test(clipboardText)) {
+      const preWalker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
+      let existingNode = preWalker.nextNode();
+      while (existingNode) {
+        prePasteTextMap.set(existingNode, existingNode.nodeValue);
+        existingNode = preWalker.nextNode();
+      }
+    }
+
+    if (insideCodeOrPre && clipboardHtml) {
+      // Inside <pre>/<code>, force clean plain-text insertion so block HTML tags never break code blocks
+      e.preventDefault();
+      if (clipboardText) {
+        document.execCommand('insertText', false, clipboardText);
+      }
+      updateStats();
+      const draft = getTicketDraft(currentTicketId);
+      draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
+      draft.lastUpdated = Date.now();
+      saveDraftsDebounced();
+      pushToServiceNowDebounced();
       return;
     }
 
-    const prePasteTextMap = new Map();
-    const preWalker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null);
-    let existingNode = preWalker.nextNode();
-    while (existingNode) {
-      prePasteTextMap.set(existingNode, existingNode.nodeValue);
-      existingNode = preWalker.nextNode();
+    if (!insideCodeOrPre && clipboardHtml && clipboardHtml.trim() && globalThis.SnowcowHtml && typeof globalThis.SnowcowHtml.cleanPastedHtml === 'function') {
+      e.preventDefault();
+      const cleanedPaste = globalThis.SnowcowHtml.cleanPastedHtml(clipboardHtml);
+      if (cleanedPaste) {
+        document.execCommand('insertHTML', false, cleanedPaste);
+      } else if (clipboardText) {
+        document.execCommand('insertText', false, clipboardText);
+      }
+      updateStats();
+      const draft = getTicketDraft(currentTicketId);
+      draft[currentTargetField] = isContentEmpty(editor) ? '' : editor.innerHTML;
+      draft.lastUpdated = Date.now();
+      saveDraftsDebounced();
+      pushToServiceNowDebounced();
+    }
+
+    if (!/https?:\/\//i.test(clipboardText)) return;
+    if (anchorBefore && isInsideExcludedLinkContext(anchorBefore, editor)) {
+      return;
     }
 
     setTimeout(() => {
@@ -3604,6 +3669,39 @@ document.addEventListener('DOMContentLoaded', () => {
 
   bindPreBlockEnterBehavior(editorTemplateContent, null);
 
+  if (editorTemplateContent) {
+    editorTemplateContent.addEventListener('paste', (e) => {
+      const clipData = e.clipboardData || window.clipboardData;
+      if (!clipData) return;
+      const items = clipData.items;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.startsWith('image/')) return;
+        }
+      }
+      const clipHtml = clipData.getData('text/html') || '';
+      const clipText = clipData.getData('text/plain') || '';
+      if (!clipHtml || !clipHtml.trim() || !globalThis.SnowcowHtml || typeof globalThis.SnowcowHtml.cleanPastedHtml !== 'function') {
+        return;
+      }
+      const sel = window.getSelection();
+      const anc = sel && sel.rangeCount > 0 ? sel.anchorNode : null;
+      const ancEl = anc ? (anc.nodeType === Node.ELEMENT_NODE ? anc : anc.parentElement) : null;
+      const inCode = Boolean(ancEl && editorTemplateContent.contains(ancEl) && ancEl.closest('code, pre'));
+      e.preventDefault();
+      if (inCode) {
+        if (clipText) document.execCommand('insertText', false, clipText);
+        return;
+      }
+      const cleaned = globalThis.SnowcowHtml.cleanPastedHtml(clipHtml);
+      if (cleaned) {
+        document.execCommand('insertHTML', false, cleaned);
+      } else if (clipText) {
+        document.execCommand('insertText', false, clipText);
+      }
+    });
+  }
+
   if (btnTmplInlineCode) {
     btnTmplInlineCode.addEventListener('click', (e) => {
       e.preventDefault();
@@ -3971,7 +4069,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (message.workNotes) {
         if (message.workNotes.hasContent) {
-          draft.work_notes = normalizeIncomingHtml(message.workNotes.html);
+          const incomingWn = normalizeIncomingHtml(message.workNotes.html);
+          archiveDisplacedDraftIfDifferent(tid, 'work_notes', draft.work_notes, incomingWn);
+          draft.work_notes = incomingWn;
           updated = true;
         } else if (lastPost && lastPost.ticketId === tid && lastPost.field === 'work_notes' && draft.work_notes === lastPost.html) {
           draft.work_notes = '';
@@ -3980,7 +4080,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (message.comments) {
         if (message.comments.hasContent) {
-          draft.comments = normalizeIncomingHtml(message.comments.html);
+          const incomingCm = normalizeIncomingHtml(message.comments.html);
+          archiveDisplacedDraftIfDifferent(tid, 'comments', draft.comments, incomingCm);
+          draft.comments = incomingCm;
           updated = true;
         } else if (lastPost && lastPost.ticketId === tid && lastPost.field === 'comments' && draft.comments === lastPost.html) {
           draft.comments = '';
@@ -4006,14 +4108,42 @@ document.addEventListener('DOMContentLoaded', () => {
     if (message.action === 'SN_FIELD_CLEARED_OR_POSTED') {
       const tid = message.ticketId || currentTicketId;
       const draft = getTicketDraft(tid);
+      const isViewingThisField = (tid === currentTicketId && message.field === currentTargetField);
 
-      // Save previous content into rolling multi-post recovery buffer
-      if (message.previousHtml && !isContentEmpty(message.previousHtml)) {
+      // Snapshot Snowcow's own full editor DOM / per-ticket draft buffer FIRST (true pre-sanitizer source)
+      const editorBufferHtml = (isViewingThisField && !isContentEmpty(editor))
+        ? editor.innerHTML
+        : ((draft[message.field] && !isContentEmpty(draft[message.field])) ? draft[message.field] : '');
+
+      const snTextareaHtml = (message.previousHtml && !isContentEmpty(message.previousHtml))
+        ? message.previousHtml
+        : '';
+
+      const reasonLabel = message.isPost ? 'Posted' : 'Cleared';
+
+      // If ServiceNow's textarea held different text from Snowcow's editor buffer, archive both
+      // with Snowcow's full editor buffer at index 0 ("Recover last") so user text is never lost.
+      if (editorBufferHtml && snTextareaHtml) {
+        const normEd = (normalizeIncomingHtml(editorBufferHtml) || editorBufferHtml).trim();
+        const normSn = (normalizeIncomingHtml(snTextareaHtml) || snTextareaHtml).trim();
+        if (normSn && normEd && normSn !== normEd) {
+          pushToPostHistory({
+            ticketId: tid,
+            field: message.field,
+            html: snTextareaHtml,
+            reason: `${reasonLabel} (SN Field)`,
+            timestamp: Date.now() - 1
+          });
+        }
+      }
+
+      const primaryRecoveryHtml = editorBufferHtml || snTextareaHtml;
+      if (primaryRecoveryHtml) {
         pushToPostHistory({
           ticketId: tid,
           field: message.field,
-          html: message.previousHtml,
-          reason: message.isPost ? 'Posted' : 'Cleared',
+          html: primaryRecoveryHtml,
+          reason: reasonLabel,
           timestamp: Date.now()
         });
       }
@@ -4024,7 +4154,7 @@ document.addEventListener('DOMContentLoaded', () => {
       chrome.storage.local.set({ psno_ticket_drafts: ticketDrafts });
 
       // If active editor is currently viewing this ticket and field, clear the editor
-      if (tid === currentTicketId && message.field === currentTargetField) {
+      if (isViewingThisField) {
         isInternalSync = true;
         editor.innerHTML = '<p><br></p>';
         updateStats();

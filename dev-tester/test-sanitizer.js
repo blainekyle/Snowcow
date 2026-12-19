@@ -20,6 +20,7 @@ const ACTIVE_FORMAT_TAGS = new Set(['a','b','big','code','em','font','i','nobr',
 function decodeEntities(str) {
   return str
     .replace(/&nbsp;/gi, '\u00a0')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
@@ -585,10 +586,67 @@ function runSanitizerTests() {
     assert.strictEqual(TableOps.hasHeaderRow(tbl), false);
     TableOps.mutateTableStructure(tbl, 0, 0, 'toggle-header', mockDoc);
     assert.strictEqual(TableOps.hasHeaderRow(tbl), true);
+
+    // 10. Modern Web / Forum / Chatbot / Cross-Instance KB Paste & Export Hardening
+    // 10a. Document <form> wrapper unwraps cleanly without amputating nested prose, while newsletter <form> is dropped
+    const crossFormHtml =
+      '<p>This student was either never enrolled in the source course&nbsp;</p>' +
+      '<form id="course_form"><p>42985-202610-1-QL, or had zero graded submissions.</p><p>Presumably this is expected.</p></form>' +
+      '<form class="newsletter-signup"><h4>Subscribe</h4><input type="email"><button type="submit">Sign Up</button></form>';
+    assert.strictEqual(
+      S.krunchToCode(crossFormHtml, { silent: true }),
+      '[code]<p>This student was either never enrolled in the source course&nbsp;</p><p>42985-202610-1-QL, or had zero graded submissions.</p><p>Presumably this is expected.</p>[/code]'
+    );
+
+    // 10b. Ad-heavy tech site + Chatbot UI chrome (ads, related aside, Copy code header, citation pills, response toolbar)
+    const webAndBotPaste =
+      '<p>Run command<sup class="citation"><button type="button">1</button></sup>:</p>' +
+      '<div class="code-block"><div class="code-toolbar"><span>PowerShell</span><button class="copy-btn">Copy code</button></div><pre><code>ipconfig /flushdns</code></pre></div>' +
+      '<div class="ad-unit" data-ad-client="ca-pub-1"><div>Advertisement</div><iframe src="about:blank"></iframe></div>' +
+      '<aside class="related-articles"><div>RELATED</div><a href="https://example.com/promo"> Clickbait </a></aside>' +
+      '<p>Then verify DNS resolution.</p>' +
+      '<div class="response-actions" role="toolbar"><button>Copy</button><button>Thumbs Up</button></div>';
+    assert.strictEqual(
+      S.krunchToCode(webAndBotPaste, { silent: true }),
+      '[code]<p>Run command:</p><pre><code>ipconfig /flushdns</code></pre><p>Then verify DNS resolution.</p>[/code]'
+    );
+
+    // 10c. Forum quote ("Click to expand...") & <details><summary><button>Spoiler</button></summary> heading rescue
+    const forumHtml =
+      '<blockquote class="bbCodeBlock"><div><a href="https://forum.example.com/p/1">User said:</a></div><div>Check BIOS Gen3.</div><div class="bbCodeBlock-expandLink"><a>Click to expand...</a></div></blockquote>' +
+      '<details><summary><button type="button"><span>Spoiler: HWiNFO Log</span></button></summary><div><pre>PCIe 8.0 GT/s</pre></div></details>' +
+      '<pre>   </pre>';
+    assert.strictEqual(
+      S.krunchToCode(forumHtml, { silent: true }),
+      '[code]<blockquote><p><a href="https://forum.example.com/p/1" target="_blank">User said:</a></p><p>Check BIOS Gen3.</p></blockquote><p><b>Spoiler: HWiNFO Log</b></p><pre>PCIe 8.0 GT/s</pre>[/code]'
+    );
+
+    // 10d. External ServiceNow KB relative links/images, non-portable blob:/file: URLs, and literal [/code] escaping + round-trip
+    const externalKbHtml =
+      '<h3>Eduroam Setup</h3>' +
+      '<p>See <a href="/kb_view.do?sysparm_article=KB0010455">KB0010455</a> or <a href="file:///tmp/local-doc.pdf">local doc</a>:</p>' +
+      '<p><img src="/sys_attachment.do?sys_id=12345" alt="Diagram"></p>' +
+      '<p><img src="blob:https://chatgpt.com/abc-123" alt="Blob"></p>' +
+      '<p>Avoid literal <code>[/code]</code> and <https://status.example.edu> breaks.</p>';
+    const exportedKb = S.krunchToCode(externalKbHtml, { silent: true });
+    assert.strictEqual(
+      exportedKb,
+      '[code]<h3>Eduroam Setup</h3><p>See KB0010455 or local doc:</p><p>Avoid literal <code>&#91;/code&#93;</code> and &lt;https://status.example.edu&gt; breaks.</p>[/code]'
+    );
+    assert.strictEqual(
+      S.unwrapAndNormalizeImport(exportedKb),
+      '<h3>Eduroam Setup</h3><p>See KB0010455 or local doc:</p><p>Avoid literal <code>[/code]</code> and &lt;https://status.example.edu&gt; breaks.</p>'
+    );
+
+    // 10e. cleanPastedHtml keeps inline snippets inline and multi-block pastes structured
+    assert.strictEqual(
+      S.cleanPastedHtml('<span style="color:#000"><a href="https://example.edu/courses/1">Course 1</a></span>'),
+      '<a href="https://example.edu/courses/1" target="_blank">Course 1</a>'
+    );
   } finally {
     console.warn = origWarn;
   }
-  return 9;
+  return 10;
 }
 
 if (require.main === module) {

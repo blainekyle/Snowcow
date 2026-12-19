@@ -33,11 +33,27 @@
       'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'del', 'a', 'span', 'code'
     ]);
 
-    // Dangerous or metadata tags whose entire subtree must be removed
+    // Non-content, metadata, embedded-plugin, and form-control tags whose entire subtree must be removed.
+    // Note: Container <form>/<fieldset> and <summary>/<details> are handled contextually so web-app
+    // <form> wrappers and forum/KB <details> spoilers never amputate real prose.
     const DROP_SUBTREE_TAGS = new Set([
       'script', 'style', 'xml', 'meta', 'link', 'title', 'head', 'noscript', 'template',
-      'iframe', 'object', 'embed', 'applet', 'svg', 'math', 'canvas',
-      'form', 'input', 'button', 'select', 'textarea'
+      'iframe', 'object', 'embed', 'applet', 'svg', 'math', 'canvas', 'audio', 'map', 'area',
+      'datalist', 'optgroup', 'option', 'input', 'select', 'textarea', 'nav'
+    ]);
+
+    const DROPPED_LANDMARK_ROLES = new Set([
+      'navigation', 'toolbar', 'search', 'menubar', 'banner', 'contentinfo', 'complementary', 'dialog'
+    ]);
+
+    // Word/hyphen-bounded ad, promo, related-link, newsletter, share, and forum/code UI chrome tokens
+    const BOILERPLATE_CHROME_TOKEN_RE = /\b(ad-unit|ad-slot|ad-container|ad-wrapper|ad-banner|ad-box|advert|advertisement|adsbygoogle|dfp-ad|outbrain|taboola|sponsored-content|related-articles|related-posts|read-next|recommended-posts|newsletter-signup|newsletter-box|subscribe-box|social-share|share-buttons|cookie-banner|bbcodeblock-expandlink|copy-code|code-copy)\b/i;
+
+    const WIDGET_FORM_TOKEN_RE = /\b(newsletter|subscribe|search-form|site-search|login-form|signin|signup|comment-form|quick-reply|poll-form)\b/i;
+
+    const METADATA_COLON_TAGS = new Set([
+      'o:smarttagtype', 'w:latentstyles', 'w:worddocument', 'w:lsdexception',
+      'v:shapetype', 'v:formulas', 'v:f', 'v:path', 'v:stroke', 'v:handles', 'o:lock'
     ]);
 
     // Snowcow allowed export tag whitelist
@@ -75,31 +91,56 @@
         .replace(/>/g, '&gt;');
     }
 
-    // Pre-escape raw RFC-5322 email headers in angle brackets (e.g. <helpdesk@example.edu>)
-    // before DOMParser parses them so they are not mistaken for unknown HTML tags.
+    // Pre-escape raw angle-bracketed emails (<helpdesk@example.edu>), URLs (<https://...>),
+    // and Windows drive paths (<C:\...>) before DOMParser parses them so they are not mistaken
+    // for unknown or colon-namespaced HTML tags.
     function protectRawAngleBracketEmails(html) {
       if (!html) return '';
-      return html.replace(/<([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})>/g, '&lt;$1&gt;');
+      return html
+        .replace(/<([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})>/g, '&lt;$1&gt;')
+        .replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, '&lt;$1&gt;')
+        .replace(/<([a-zA-Z]:\\[^\r\n<>]+)>/g, '&lt;$1&gt;');
+    }
+
+    function normalizePortableUrl(url, { allowDataMedia = false, allowMailto = false } = {}) {
+      if (!url) return '';
+      let trimmed = url.trim();
+      if (!trimmed) return '';
+      if (trimmed.startsWith('//') && trimmed.length > 2 && !trimmed.startsWith('///')) {
+        trimmed = 'https:' + trimmed;
+      }
+      const lower = trimmed.replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
+      if (
+        lower.startsWith('javascript:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('file:') ||
+        lower.startsWith('blob:') ||
+        lower.startsWith('cid:')
+      ) {
+        return '';
+      }
+      if (lower.startsWith('data:')) {
+        if (allowDataMedia && /^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(trimmed)) {
+          return trimmed;
+        }
+        if (allowDataMedia && /^data:video\/(mp4|webm|ogg);base64,/i.test(trimmed)) {
+          return trimmed;
+        }
+        return '';
+      }
+      if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(trimmed)) {
+        return trimmed;
+      }
+      if (allowMailto && /^mailto:[^\s]+$/i.test(trimmed)) {
+        return trimmed;
+      }
+      // Reject relative paths (e.g. /kb_view.do, /sys_attachment.do) and bare anchors (#toc)
+      // because they break or cross-wire when posted into a different ServiceNow instance/email.
+      return '';
     }
 
     function isSafeUrl(url, allowDataImage = false) {
-      if (!url) return false;
-      const trimmed = url.trim();
-      if (!trimmed) return false;
-      const lower = trimmed.replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
-      if (lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
-        return false;
-      }
-      if (lower.startsWith('data:')) {
-        if (allowDataImage && /^data:image\/(png|jpeg|jpg|webp|gif|bmp);base64,/i.test(trimmed)) {
-          return true;
-        }
-        if (allowDataImage && /^data:video\/(mp4|webm|ogg);base64,/i.test(trimmed)) {
-          return true;
-        }
-        return false;
-      }
-      return true;
+      return Boolean(normalizePortableUrl(url, { allowDataMedia: allowDataImage, allowMailto: !allowDataImage }));
     }
 
     function isDomEmpty(root) {
@@ -258,7 +299,127 @@
       return mutated;
     }
 
-    function stripCommentsAndDroppedSubtrees(node) {
+    function nextElementSiblingOf(el) {
+      let cur = el ? el.nextSibling : null;
+      while (cur) {
+        if (cur.nodeType === ELEMENT_NODE) return cur;
+        cur = cur.nextSibling;
+      }
+      return null;
+    }
+
+    function isCodeBlockToolbarHeader(el, tag) {
+      if (tag !== 'div' && tag !== 'header' && tag !== 'span') return false;
+      if (!el.querySelector || !el.querySelector('button')) return false;
+      if (el.querySelector('pre, p, table, ul, ol, blockquote, img, video')) return false;
+
+      const nextEl = nextElementSiblingOf(el);
+      if (!nextEl) return false;
+      const nextTag = nextEl.tagName.toLowerCase();
+      const precedesPre = nextTag === 'pre' || Boolean(nextEl.querySelector && nextEl.querySelector('pre'));
+      if (!precedesPre) return false;
+
+      // Measure non-button text (e.g. language label "bash", "PowerShell", "JSON")
+      let nonBtnChars = 0;
+      const countText = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === TEXT_NODE) {
+            nonBtnChars += (c.nodeValue || '').trim().length;
+          } else if (c.nodeType === ELEMENT_NODE && c.tagName.toLowerCase() !== 'button' && c.tagName.toLowerCase() !== 'svg') {
+            countText(c);
+          }
+        }
+      };
+      countText(el);
+      return nonBtnChars <= 32;
+    }
+
+    function shouldDropBoilerplateElement(el, tag) {
+      if (el.hasAttribute('hidden')) return true;
+      const ariaHidden = (el.getAttribute('aria-hidden') || '').trim().toLowerCase();
+      if (ariaHidden === 'true') return true;
+
+      const style = el.style;
+      if (style) {
+        const disp = (style.display || '').trim().toLowerCase();
+        const vis = (style.visibility || '').trim().toLowerCase();
+        if (disp === 'none' || vis === 'hidden') return true;
+      }
+
+      const role = (el.getAttribute('role') || '').trim().toLowerCase();
+      if (role && DROPPED_LANDMARK_ROLES.has(role)) return true;
+
+      if (
+        el.hasAttribute('data-ad') ||
+        el.hasAttribute('data-ad-client') ||
+        el.hasAttribute('data-ad-slot') ||
+        el.hasAttribute('data-google-query-id')
+      ) {
+        return true;
+      }
+
+      const cls = el.getAttribute('class') || '';
+      const id = el.getAttribute('id') || '';
+      const testId = el.getAttribute('data-testid') || '';
+      const metaTokens = `${cls} ${id} ${testId}`;
+
+      if (tag === 'ins' && /\badsbygoogle\b/i.test(cls)) return true;
+      if (BOILERPLATE_CHROME_TOKEN_RE.test(metaTokens)) return true;
+
+      // Chatbot citation footnote badges (e.g. <sup class="citation"><button>1</button></sup>)
+      if (tag === 'sup') {
+        if (/\b(citation|footnote|reference)\b/i.test(metaTokens)) return true;
+        if (el.querySelector && el.querySelector('button') && (el.textContent || '').trim().length <= 6) {
+          return true;
+        }
+      }
+
+      if (tag === 'form' || tag === 'fieldset') {
+        const action = el.getAttribute('action') || '';
+        if (WIDGET_FORM_TOKEN_RE.test(`${metaTokens} ${action}`)) return true;
+      }
+
+      if (isCodeBlockToolbarHeader(el, tag)) return true;
+
+      return false;
+    }
+
+    function normalizePreInternalStructure(preEl, doc) {
+      // Convert code-line <div>/<p> wrappers inside <pre> (Monaco, VS Code, GitHub, Discourse)
+      // into newline boundaries before normalizeDivsToParagraphs runs, preventing illegal <p> inside <pre>.
+      const innerBlocks = Array.from(preEl.querySelectorAll('div, p')).reverse();
+      for (const blk of innerBlocks) {
+        if (!blk.parentNode) continue;
+        const frag = doc.createDocumentFragment();
+        const needsLeadingBreak = Boolean(blk.previousSibling);
+        if (needsLeadingBreak) {
+          frag.appendChild(doc.createTextNode('\n'));
+        }
+        while (blk.firstChild) {
+          frag.appendChild(blk.firstChild);
+        }
+        blk.replaceWith(frag);
+      }
+      // Deduplicate <br> followed immediately by a raw newline inside <pre> so single-line export doesn't double-break
+      const walkPre = (n) => {
+        for (let i = 0; i < n.childNodes.length; i++) {
+          const cur = n.childNodes[i];
+          if (cur.nodeType === ELEMENT_NODE) {
+            if (cur.tagName.toLowerCase() === 'br') {
+              const nxt = n.childNodes[i + 1];
+              if (nxt && nxt.nodeType === TEXT_NODE && /^\r?\n/.test(nxt.nodeValue || '')) {
+                nxt.nodeValue = nxt.nodeValue.replace(/^\r?\n/, '');
+              }
+            } else {
+              walkPre(cur);
+            }
+          }
+        }
+      };
+      walkPre(preEl);
+    }
+
+    function stripCommentsAndDroppedSubtrees(node, doc) {
       for (let i = node.childNodes.length - 1; i >= 0; i--) {
         const child = node.childNodes[i];
         if (child.nodeType === COMMENT_NODE) {
@@ -267,11 +428,64 @@
         }
         if (child.nodeType === ELEMENT_NODE) {
           const tag = child.tagName.toLowerCase();
-          if (tag.includes(':') || DROP_SUBTREE_TAGS.has(tag)) {
+
+          if (DROP_SUBTREE_TAGS.has(tag) || shouldDropBoilerplateElement(child, tag)) {
             child.remove();
             continue;
           }
-          stripCommentsAndDroppedSubtrees(child);
+
+          // Collapsible <summary> headings (forums, GitHub, ServiceNow KBs): rescue title text
+          // even when wrapped in <button> inside <summary>, then emit as <p><b>Title</b></p>.
+          if (tag === 'summary') {
+            stripCommentsAndDroppedSubtrees(child, doc);
+            let titleText = (child.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!titleText) {
+              child.remove();
+            } else if (doc) {
+              const p = doc.createElement('p');
+              const b = doc.createElement('b');
+              b.textContent = titleText;
+              p.appendChild(b);
+              child.replaceWith(p);
+            }
+            continue;
+          }
+
+          // UI <button> controls: drop outside <summary> (inside <summary>, allow text rescue if no other text)
+          if (tag === 'button') {
+            const inSummary = Boolean(child.closest && child.closest('summary'));
+            if (inSummary) {
+              child.replaceWith(...child.childNodes);
+            } else {
+              child.remove();
+            }
+            continue;
+          }
+
+          // XML-namespaced tags (e.g. <o:p>, <w:sdt>, <st1:place>): drop empty/metadata tags,
+          // but unwrap non-empty content wrappers so pasted prose is never amputated.
+          if (tag.includes(':')) {
+            if (METADATA_COLON_TAGS.has(tag)) {
+              child.remove();
+              continue;
+            }
+            stripCommentsAndDroppedSubtrees(child, doc);
+            const hasContent =
+              Boolean(child.querySelector && child.querySelector('img, video, table, hr, br')) ||
+              Boolean((child.textContent || '').replace(/[\s\u00a0\u200B]+/g, '').length > 0);
+            if (!hasContent) {
+              child.remove();
+            } else {
+              child.replaceWith(...child.childNodes);
+            }
+            continue;
+          }
+
+          stripCommentsAndDroppedSubtrees(child, doc);
+
+          if (tag === 'pre' && doc) {
+            normalizePreInternalStructure(child, doc);
+          }
         }
       }
     }
@@ -414,16 +628,23 @@
           continue;
         }
 
+        // Inside <pre>, never convert divs to <p>
+        if (div.closest && div.closest('pre')) {
+          div.replaceWith(...div.childNodes);
+          continue;
+        }
+
+        // Empty 0-child <div></div> (e.g. layout/toolbar/ad wrapper whose UI children were stripped)
+        // must be removed rather than turned into a phantom <p>&nbsp;</p> blank line.
+        // Intentional blank lines in HTML/contenteditable always have <br> or &nbsp; child nodes.
+        if (div.childNodes.length === 0) {
+          div.remove();
+          continue;
+        }
+
         const p = doc.createElement('p');
         while (div.firstChild) {
           p.appendChild(div.firstChild);
-        }
-        if (p.childNodes.length === 0) {
-          if (forEditor) {
-            p.appendChild(doc.createElement('br'));
-          } else {
-            p.textContent = '\u00a0';
-          }
         }
         div.replaceWith(p);
       }
@@ -506,31 +727,35 @@
           }
 
           if (tag === 'a') {
-            const href = (rawAttrs.href || '').trim();
-            if (!isSafeUrl(href, false)) {
+            const cleanHref = normalizePortableUrl(rawAttrs.href, { allowDataMedia: false, allowMailto: true });
+            if (!cleanHref) {
               child.replaceWith(...child.childNodes);
               continue;
             }
-            child.setAttribute('href', href);
+            child.setAttribute('href', cleanHref);
             child.setAttribute('target', '_blank');
           } else if (tag === 'img') {
-            const src = (rawAttrs.src || '').trim();
-            if (!isSafeUrl(src, true)) {
+            const cleanSrc = normalizePortableUrl(rawAttrs.src, { allowDataMedia: true, allowMailto: false });
+            if (!cleanSrc) {
+              const parentEl = child.parentElement;
               child.remove();
+              if (parentEl && parentEl.tagName.toLowerCase() === 'p' && parentEl.childNodes.length === 0) {
+                parentEl.remove();
+              }
               continue;
             }
-            child.setAttribute('src', src);
+            child.setAttribute('src', cleanSrc);
             if (typeof rawAttrs.alt === 'string' && rawAttrs.alt.trim()) {
               child.setAttribute('alt', rawAttrs.alt.trim());
             }
           } else if (tag === 'video') {
-            const src = (rawAttrs.src || '').trim();
-            if (src && isSafeUrl(src, true)) {
-              child.setAttribute('src', src);
+            const cleanSrc = normalizePortableUrl(rawAttrs.src, { allowDataMedia: true, allowMailto: false });
+            if (cleanSrc) {
+              child.setAttribute('src', cleanSrc);
             }
-            const poster = (rawAttrs.poster || '').trim();
-            if (poster && isSafeUrl(poster, true)) {
-              child.setAttribute('poster', poster);
+            const cleanPoster = normalizePortableUrl(rawAttrs.poster, { allowDataMedia: true, allowMailto: false });
+            if (cleanPoster) {
+              child.setAttribute('poster', cleanPoster);
             }
             if (rawAttrs.width && /^\d+$/.test(rawAttrs.width.trim())) {
               child.setAttribute('width', rawAttrs.width.trim());
@@ -552,12 +777,12 @@
               continue;
             }
           } else if (tag === 'source') {
-            const src = (rawAttrs.src || '').trim();
-            if (!isSafeUrl(src, true)) {
+            const cleanSrc = normalizePortableUrl(rawAttrs.src, { allowDataMedia: true, allowMailto: false });
+            if (!cleanSrc) {
               child.remove();
               continue;
             }
-            child.setAttribute('src', src);
+            child.setAttribute('src', cleanSrc);
             if (rawAttrs.type && /^[a-zA-Z0-9.+/-]+$/.test(rawAttrs.type.trim())) {
               child.setAttribute('type', rawAttrs.type.trim());
             }
@@ -567,6 +792,13 @@
             }
             if (rawAttrs.rowspan && /^[1-9]\d*$/.test(rawAttrs.rowspan.trim())) {
               child.setAttribute('rowspan', rawAttrs.rowspan.trim());
+            }
+          } else if (tag === 'pre' || tag === 'blockquote' || tag === 'ul' || tag === 'ol' || tag === 'table') {
+            const hasInnerMedia = Boolean(child.querySelector && child.querySelector('img, video, hr, br'));
+            const hasInnerText = (child.textContent || '').replace(/[\s\u00a0\u200B]+/g, '').length > 0;
+            if (!hasInnerMedia && !hasInnerText) {
+              child.remove();
+              continue;
             }
           }
         }
@@ -890,7 +1122,7 @@
       const parser = getParser();
       let doc = parser.parseFromString(preCleaned, 'text/html');
 
-      stripCommentsAndDroppedSubtrees(doc.body);
+      stripCommentsAndDroppedSubtrees(doc.body, doc);
       removeZeroChildParagraphs(doc.body);
 
       if (healInlineWrappingBlocks(doc.body, doc)) {
@@ -1025,10 +1257,10 @@
         }
       }
 
-      // Step 2: Re-apply semantic style rescue, allowed-tag whitelist, and attribute stripping
-      // AFTER DOMParser normalization so no browser-injected attributes or disallowed tags survive.
+      // Step 2: Re-apply boilerplate/chrome removal, semantic style rescue, allowed-tag whitelist,
+      // and attribute stripping AFTER DOMParser normalization so no browser-injected attributes or disallowed tags survive.
+      stripCommentsAndDroppedSubtrees(doc.body, doc);
       rescueInlineCssToSemanticTags(doc.body, doc);
-      stripCommentsAndDroppedSubtrees(doc.body);
       normalizeDivsToParagraphs(doc.body, doc, { forEditor: false });
       canonicalizeEquivalentTags(doc.body, doc);
       promoteNestedHeadings(doc.body);
@@ -1097,10 +1329,41 @@
       return serializeCleanDom(doc.body, { collapseTextNewlines: false }) || '<p><br></p>';
     }
 
+    function escapeClosingCodeTagInBody(html) {
+      if (!html) return '';
+      return html.replace(/\[\/code\]/gi, '&#91;/code&#93;');
+    }
+
+    // Clean clipboard HTML on paste into contenteditable so editor DOM matches [code] export 1:1
+    // (no hidden <form>/toolbar wrappers, ad blocks, "Copy code" buttons, or dark-on-dark inline colors).
+    function cleanPastedHtml(rawHtml) {
+      if (!rawHtml || !rawHtml.trim()) return '';
+      const hadBlockMarkup = /<(?:p|div|h[1-6]|ul|ol|li|table|pre|blockquote|hr|form|article|section|details|aside|tr|td|th)\b/i.test(rawHtml);
+      const { doc, empty } = prepareSanitizedExportDom(rawHtml, { silent: true });
+      if (empty || !doc) return '';
+
+      doc.body.querySelectorAll('p').forEach(p => {
+        const hasMedia = p.querySelector('img, video, hr');
+        const nonWs = (p.textContent || '').replace(/[\s\u00a0\u200B]+/g, '');
+        if (!hasMedia && nonWs.length === 0) {
+          p.innerHTML = '<br>';
+        }
+      });
+
+      if (
+        !hadBlockMarkup &&
+        doc.body.children.length === 1 &&
+        doc.body.children[0].tagName.toLowerCase() === 'p'
+      ) {
+        return serializeCleanDom(doc.body.children[0], { collapseTextNewlines: false });
+      }
+      return serializeCleanDom(doc.body, { collapseTextNewlines: false });
+    }
+
     function krunchToCode(rawHtml, options = {}) {
       const { html } = sanitizeAndBalanceExportHtml(rawHtml, options);
       if (!html) return '';
-      return `[code]${html}[/code]`;
+      return `[code]${escapeClosingCodeTagInBody(html)}[/code]`;
     }
 
     function beautifyToCode(rawHtml, options = {}) {
@@ -1108,7 +1371,7 @@
       if (empty || !doc) return '';
       const pretty = serializePrettyDom(doc.body);
       if (!pretty) return '';
-      return `[code]\n${pretty}\n[/code]`;
+      return `[code]\n${escapeClosingCodeTagInBody(pretty)}\n[/code]`;
     }
 
     return {
@@ -1120,6 +1383,7 @@
       sanitizeAndBalanceExportHtml,
       sanitizeOutputHtml,
       cleanHtmlForEditor,
+      cleanPastedHtml,
       krunchToCode,
       beautifyToCode
     };

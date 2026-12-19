@@ -169,11 +169,16 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
 
   // Extract specific ticket identifier (e.g. INC0010001, RITM0010001)
   function extractTicketId() {
-    // 1. Check ticket number input (e.g. incident.number, sc_req_item.number, sc_request.number)
-    const numInput = document.querySelector('input[id*="number"], [id*="sys_readonly.number"]');
-    if (numInput && numInput.value) {
-      const match = numInput.value.match(/\b([A-Z]{2,10}\d{6,10})\b/i);
-      if (match) return match[1].toUpperCase();
+    // 1. Prefer canonical ServiceNow record number inputs (*.number / sys_readonly.*.number)
+    //    before broad *number* inputs so custom phone/serial/PO fields never false-match.
+    const numInputs = document.querySelectorAll(
+      'input[id$=".number"], [id*="sys_readonly."][id$="number"], input[name$=".number"], input[id*="number"], [id*="sys_readonly.number"]'
+    );
+    for (const numInput of numInputs) {
+      if (numInput && numInput.value) {
+        const match = numInput.value.match(/\b([A-Z]{2,10}\d{6,10})\b/i);
+        if (match) return match[1].toUpperCase();
+      }
     }
     // 2. Check document title or URL
     const titleMatch = document.title.match(/\b([A-Z]{2,10}\d{6,10})\b/i);
@@ -203,39 +208,72 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
     return globalThis.SnowcowHtml.unwrapAndNormalizeImport(val);
   }
 
+  function detectSingleStreamTextareaField(singleEl) {
+    if (!singleEl) return null;
+    const labelStr = `${singleEl.getAttribute('placeholder') || ''} ${singleEl.getAttribute('aria-label') || ''}`;
+    if (/work[\s_-]*notes/i.test(labelStr)) return 'work_notes';
+    if (/comments/i.test(labelStr)) return 'comments';
+
+    const container = singleEl.closest('.sn-stream, .sn-form-inline-stream-container, .activity-stream-textarea-container') || document;
+    const checkedToggle = container.querySelector('input[type="checkbox"][ng-model*="checked"]:checked, input[name*="work_notes"]:checked');
+    if (checkedToggle) return 'work_notes';
+    return null;
+  }
+
   // Find target textarea based on target type ('work_notes' or 'comments')
-  function findTargetField(targetType) {
+  function findTargetField(targetType, { allowActivate = false } = {}) {
     const isWorkNotes = targetType === 'work_notes';
     const keyword = isWorkNotes ? 'work_notes' : 'comments';
 
-    // 1. Direct activity stream selectors
-    let el = document.getElementById(`activity-stream-${keyword}-textarea`);
-    if (el) return el;
+    // 1. Dual-input activity stream textarea (#activity-stream-comments-textarea / #activity-stream-work_notes-textarea)
+    const dualEl = document.getElementById(`activity-stream-${keyword}-textarea`);
+    const singleEl = document.getElementById('activity-stream-textarea');
+    if (dualEl && (isVisible(dualEl) || !singleEl || !isVisible(singleEl))) {
+      return dualEl;
+    }
 
-    // 2. Query textareas matching keyword in ID or name
+    // 2. Single-input UI16 activity stream (#activity-stream-textarea bound to Angular inputTypeValue)
+    if (singleEl && isVisible(singleEl)) {
+      let activeSingle = detectSingleStreamTextareaField(singleEl);
+      if (activeSingle === targetType) {
+        return singleEl;
+      }
+      if (allowActivate) {
+        activateStreamTab(isWorkNotes);
+        activeSingle = detectSingleStreamTextareaField(singleEl);
+        if (activeSingle === targetType) {
+          return singleEl;
+        }
+      }
+      // Do not fall through to hidden legacy g_form textareas while sn-stream single-input mode owns the journal
+      return null;
+    }
+
+    // 3. Query textareas matching keyword in ID or name (classic non-stream forms)
     const candidates = Array.from(document.querySelectorAll(`textarea[id*="${keyword}"], textarea[name*="${keyword}"]`));
-    
-    // Check candidate with non-empty content first
-    const withVal = candidates.find(c => c.value && c.value.trim().length > 0);
-    if (withVal) return withVal;
 
-    // Check visible candidate
+    // Prefer visible candidate first so hidden legacy inputs never shadow live visible ones
     const visible = candidates.find(c => isVisible(c));
     if (visible) return visible;
 
-    // 3. If hidden due to tab/checkbox toggle, check if tab needs activating
-    activateStreamTab(isWorkNotes);
+    const withVal = candidates.find(c => c.value && c.value.trim().length > 0);
+    if (withVal) return withVal;
 
-    for (const cand of candidates) {
-      if (cand.value && cand.value.trim().length > 0) return cand;
-      if (isVisible(cand)) return cand;
+    // 4. If hidden due to tab/checkbox toggle and caller requested activation, try activating
+    if (allowActivate) {
+      activateStreamTab(isWorkNotes);
+      const afterToggleDual = document.getElementById(`activity-stream-${keyword}-textarea`);
+      if (afterToggleDual && isVisible(afterToggleDual)) return afterToggleDual;
+      for (const cand of candidates) {
+        if (isVisible(cand)) return cand;
+      }
     }
 
     return candidates[0] || null;
   }
 
   function getFieldData(targetType) {
-    const el = findTargetField(targetType);
+    const el = findTargetField(targetType, { allowActivate: false });
     if (!el) return null;
     const rawVal = el.value || '';
     const htmlVal = unwrapCode(rawVal);
@@ -252,7 +290,9 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
 
   function activateStreamTab(isWorkNotes) {
     const keyword = isWorkNotes ? 'work_notes' : 'comments';
-    const toggle = document.querySelector(`input[name*="stream_action"][value*="${keyword}"], button[data-tab*="${keyword}"], [aria-label*="${keyword}"]`);
+    const toggle = document.querySelector(
+      `input[name*="stream_action"][value*="${keyword}"], button[data-tab*="${keyword}"], [aria-label*="${keyword}"], .sn-stream input[type="checkbox"][ng-change*="changeInputType"]`
+    );
     if (toggle && typeof toggle.click === 'function') {
       try { toggle.click(); } catch(e) {}
     }
@@ -388,7 +428,7 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
 
       const targetType = message.targetField || 'work_notes';
       const rawHtml = message.html || '';
-      const targetEl = findTargetField(targetType);
+      const targetEl = findTargetField(targetType, { allowActivate: true });
       if (!targetEl) {
         return false;
       }
@@ -415,17 +455,21 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
     }
   });
 
+  function resolveTextareaFieldType(el) {
+    if (!el || el.tagName !== 'TEXTAREA') return null;
+    const id = (el.id || '').toLowerCase();
+    if (id.includes('work_notes')) return 'work_notes';
+    if (id.includes('comments')) return 'comments';
+    if (id === 'activity-stream-textarea') return detectSingleStreamTextareaField(el);
+    return null;
+  }
+
   // Track focused field to inform pSNo of user's active context
   function onFocusIn(e) {
     if (!isContextAlive()) { teardownBridge(); return; }
-    const el = e.target;
-    if (el && el.tagName === 'TEXTAREA') {
-      const id = (el.id || '').toLowerCase();
-      if (id.includes('work_notes')) {
-        chrome.runtime.sendMessage({ action: 'SN_FIELD_FOCUSED', ticketId: extractTicketId(), field: 'work_notes' }).catch(() => {});
-      } else if (id.includes('comments')) {
-        chrome.runtime.sendMessage({ action: 'SN_FIELD_FOCUSED', ticketId: extractTicketId(), field: 'comments' }).catch(() => {});
-      }
+    const fieldType = resolveTextareaFieldType(e.target);
+    if (fieldType) {
+      chrome.runtime.sendMessage({ action: 'SN_FIELD_FOCUSED', ticketId: extractTicketId(), field: fieldType }).catch(() => {});
     }
   }
   document.addEventListener('focusin', onFocusIn, true);
@@ -435,22 +479,16 @@ globalThis.SnowcowTicketLinker = SnowcowTicketLinker;
     if (!isContextAlive()) { teardownBridge(); return; }
     if (suppressNextInput) return;
     const el = e.target;
-    if (el && el.tagName === 'TEXTAREA') {
-      const id = (el.id || '').toLowerCase();
-      let fieldType = null;
-      if (id.includes('work_notes')) fieldType = 'work_notes';
-      else if (id.includes('comments')) fieldType = 'comments';
-
-      if (fieldType) {
-        lastKnownFieldValues[fieldType] = el.value || '';
-        chrome.runtime.sendMessage({
-          action: 'SN_FIELD_INPUT',
-          ticketId: extractTicketId(),
-          field: fieldType,
-          html: unwrapCode(el.value),
-          raw: el.value
-        }).catch(() => {});
-      }
+    const fieldType = resolveTextareaFieldType(el);
+    if (fieldType) {
+      lastKnownFieldValues[fieldType] = el.value || '';
+      chrome.runtime.sendMessage({
+        action: 'SN_FIELD_INPUT',
+        ticketId: extractTicketId(),
+        field: fieldType,
+        html: unwrapCode(el.value),
+        raw: el.value
+      }).catch(() => {});
     }
   }
   document.addEventListener('input', onFieldInput, true);
