@@ -9,6 +9,7 @@
     <img src="https://img.shields.io/badge/Manifest-V3-003366?style=flat-square" alt="Manifest V3" />
     <img src="https://img.shields.io/badge/Version-6.3.2-1D428A?style=flat-square" alt="Version 6.3.2" />
     <img src="https://img.shields.io/badge/Side_Panel-Native-28A745?style=flat-square" alt="Chrome Side Panel" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-94a3b8?style=flat-square" alt="MIT License" /></a>
   </p>
 </div>
 
@@ -144,3 +145,9 @@ snowcow/
 - **`storage` & `unlimitedStorage`**: Stores per-ticket drafts, templates/snippets, deletion tombstones, the 10-slot image gallery, 10-draft post recovery snapshots, and user settings locally.
 - **`activeTab`, `scripting` & `*://*.service-now.com/*`**: Connects the Side Panel exclusively to ServiceNow ticket frames to detect active ticket IDs, linkify ticket references in notes/comments, and synchronize `Work Notes` and `Additional Comments`.
 - **`clipboardRead`**: Enables pasting screenshots into the `minP` Image Studio via the **Paste Clipboard** button.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).
