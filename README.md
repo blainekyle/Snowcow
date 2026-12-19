@@ -7,7 +7,7 @@
   <p><strong>A rich-text ServiceNow ticket workspace, hardened live <code>[code]</code> field bridge, and <code>minP</code> image compression studio inside Chrome's Side Panel.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Manifest-V3-003366?style=flat-square" alt="Manifest V3" />
-    <img src="https://img.shields.io/badge/Version-6.3.1-1D428A?style=flat-square" alt="Version 6.3.1" />
+    <img src="https://img.shields.io/badge/Version-6.3.2-1D428A?style=flat-square" alt="Version 6.3.2" />
     <img src="https://img.shields.io/badge/Side_Panel-Native-28A745?style=flat-square" alt="Chrome Side Panel" />
   </p>
 </div>
@@ -22,13 +22,13 @@
 
 ---
 
-## ✨ What’s New in v6.3.1
+## ✨ What’s New in v6.3.2
 
+- **Snowcow v2.2 Circular Badge Iconography**: Refreshed multi-size raster icons (`16`, `32`, `48`, `128`) rendered from `snowcow-ico-2.2.svg` featuring a `#333` circular badge with `#f1f2f2` udder/snowdrift foreground and transparent outer corners across light and dark browser themes.
 - **Hardened Web, Forum, Chatbot & Cross-Instance KB Paste Hygiene**: Sanitizes rich clipboard HTML directly on paste into the editor (preserving native <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo and 1:1 WYSIWYG export parity). Unwraps web-app `<form>` containers without dropping prose, strips ad slots, promo sidebars, newsletter widgets, chatbot citation pills / `"Copy code"` toolbars, and forum `"Click to expand..."` links, rescues `<details><summary>` spoiler headings, unwraps non-portable relative/local links, and escapes literal `[/code]` tokens inside notes.
 - **Editor-First Post Recovery & Single-Input Stream Sync**: Snapshots Snowcow's own live editor DOM directly into **Recover Last** on ServiceNow post/clear (auto-archiving both versions if the ServiceNow field ever diverged) and supports ServiceNow UI16 single-input `#activity-stream-textarea` alongside dual-input journal mode.
 - **Scoped ServiceNow Ticket Number Auto-Linker**: Automatically turns plain-text ticket numbers (`INC`, `RITM`, `REQ`, `SCTASK`, `CHG`, `PRB`, `TASK`, `CTASK`, `PTASK`, `IMS`, 6–10 digits, customizable in **Settings**) inside posted comments, work notes (including Polaris `<sn-html-content-wrapper>` Shadow DOM journal cards), and non-form HTML into clickable links that open in **Full Agent Shell** (`/nav_to.do?uri=...`) in a new tab—skipping ticket form fields, `<code>`/`<pre>`, Windows `KB` patch IDs, and the currently open ticket. Toggling off in Settings instantly unwraps links back to plain text without reloading.
 - **Interactive `6×6` Table Builder & Contextual Structure Bar**: Clicking **`⊞`** now opens a visual `6×6` grid picker with a **`Header`** toggle (`<thead>`). Placing the cursor inside any table cell reveals a slim docked structure bar (`↑+ Row`, `Row ↓+`, `− Row`, `← + Col`, `Col → +`, `− Col`, `Hdr` toggle, `🗑️` delete) with full native <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo support and <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> cell navigation (pressing <kbd>Tab</kbd> on the final cell appends a new row automatically).
-- **Theme-Aware Snowcow v2.1 Iconography**: New negative-space multi-size raster icons (`16`, `32`, `48`, `128`) with white negative-space fill and automatic light/dark browser theme switching (framed with a crisp black square border on light themes; clean borderless silhouette on dark themes).
 - **Settings Polish**: Fixed `Default JPEG/WebP Quality` dropdown display matching (`0.8` → `"0.80"`).
 
 ### Previously in v6.2
@@ -99,7 +99,7 @@
 4. Click **Load unpacked** and select the root repository folder.
 
 ### Option 2: From Release Package (`.zip`)
-1. Download the latest `Snowcow-v6.3.1.zip` from the [**Releases**](https://github.com/blainekyle/Snowcow/releases) page.
+1. Download the latest `Snowcow-v6.3.2.zip` from the [**Releases**](https://github.com/blainekyle/Snowcow/releases) page.
 2. Extract the `.zip` archive and load the extracted folder via **Load unpacked** on `chrome://extensions/`.
 
 ---
@@ -109,11 +109,11 @@
 ```text
 snowcow/
 ├── icons/
-│   ├── icon16.png / icon16-dark.png    # 16×16 light (bordered) & dark toolbar icons
-│   ├── icon32.png / icon32-dark.png    # 32×32 HiDPI light (bordered) & dark toolbar icons
+│   ├── icon16.png / icon16-dark.png    # 16×16 circular badge toolbar icons
+│   ├── icon32.png / icon32-dark.png    # 32×32 HiDPI circular badge toolbar icons
 │   ├── icon48.png / icon48-dark.png    # 48×48 extensions page icons
 │   ├── icon128.png / icon128-dark.png  # 128×128 store & README logos
-│   └── snowcow-ico-2.1.svg             # Master vector source
+│   └── snowcow-ico-2.2.svg             # Master vector source
 ├── docs/screenshots/                   # Automated HiDPI workspace screenshots
 ├── dev-tester/                         # Local Chromium tester, regression suite & CWS packager (excluded from CWS .zip)
 ├── manifest.json                       # Manifest V3 config (sidePanel, storage, activeTab, scripting, Alt+P)
@@ -133,7 +133,7 @@ snowcow/
 ## Development Harness & CWS Packaging
 
 - **`test-snowcow.cmd`** (`node dev-tester/launch-tester.js`): Launches dedicated Chrome for Testing (Chromium) with an isolated persistent profile (`%LOCALAPPDATA%\Snowcow-Dev-Tester\UserData`) for ServiceNow SSO/cookie retention and live CDP hot-reloading (`127.0.0.1:9333`).
-- **`package-cws.cmd`** (`node dev-tester/package-cws.js`): Verifies monotonic CWS versioning, checks zero permission drift against the published CWS baseline, validates JS syntax and `panel.html` DOM balance, runs the 10-group sanitizer + paste + sync + ticket-linker + table-ops unit tests (`dev-tester/test-sanitizer.js`), and builds a clean 17-file `releases/Snowcow-v6.3.1.zip`.
+- **`package-cws.cmd`** (`node dev-tester/package-cws.js`): Verifies monotonic CWS versioning, checks zero permission drift against the published CWS baseline, validates JS syntax and `panel.html` DOM balance, runs the 10-group sanitizer + paste + sync + ticket-linker + table-ops unit tests (`dev-tester/test-sanitizer.js`), and builds a clean 17-file `releases/Snowcow-v6.3.2.zip`.
 - **`node dev-tester/bump-version.js`**: Manages CWS-safe monotonic version transitions (`status`, `canary`, `rc`, `release <X.Y>`, `mark-published`).
 
 ---

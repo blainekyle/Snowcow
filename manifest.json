@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Snowcow",
-  "version": "6.3.1",
+  "version": "6.3.2",
   "description": "Rich text formatting, minP image handling, and live code posting for ServiceNow.",
   "permissions": [
     "sidePanel",

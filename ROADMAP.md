@@ -1,5 +1,8 @@
 # Snowcow Feature Roadmap & Known QoL Hit-List
 
+## Shipped in v6.3.2
+- **Snowcow v2.2 Circular Badge Iconography**: Replaced square-framed `v2.1` icons with `v2.2` circular `#333`/`#f1f2f2` badge icons (`16×16`, `32×32`, `48×48`, `128×128`) rendered from `snowcow-ico-2.2.svg` with transparent outer corners.
+
 ## Shipped in v6.3.1
 - **Paste-Time HTML Hygiene & Web/Forum/Chatbot/KB Sanitizer Hardening**: On-paste rich HTML normalization (`cleanPastedHtml` via `execCommand('insertHTML')` for native `Ctrl+Z` undo), context-aware `<form>` unwrapping vs. newsletter widget removal, ad/promo/code-toolbar/chatbot-citation scrubbing, `<details><summary>` spoiler heading rescue, non-portable relative/`blob:`/`file:` URL protection, and literal `[/code]` escaping (`&#91;/code&#93;`).
 - **Editor-First Post Recovery & Single-Input Stream Support**: `SN_FIELD_CLEARED_OR_POSTED` snapshots Snowcow's live `#editor` / per-ticket draft buffer first (archiving both if ServiceNow's field differed), auto-archives displaced local drafts on tab switch, and supports ServiceNow UI16 single-input `#activity-stream-textarea`.

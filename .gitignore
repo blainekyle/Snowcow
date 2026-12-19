@@ -2,6 +2,8 @@
 .ignore/
 .old/
 .ref-ag/
+.agents/
+AGENTS.md
 
 # Release artifacts (attached via GitHub Releases, not tracked in source tree)
 release/
